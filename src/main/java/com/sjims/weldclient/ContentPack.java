@@ -74,7 +74,12 @@ final class ContentPack implements PackResources {
 		this.content = content;
 	}
 
-	/** The pack source added to the client's resource packs: one required, fixed pack on top, or none. */
+	/**
+	 * The pack source added to the client's resource packs: one required pack, or none. It's fixed at the bottom,
+	 * under every pack the player or server adds, as Fabric does with mods' assets: any resource pack can retexture
+	 * modded content by shipping the same path. (Vanilla's pack isn't fixed, so this one lands just under it; they
+	 * share no files, since a bundle can't hold {@code assets/minecraft/}.)
+	 */
 	static RepositorySource source() {
 		return (Consumer<Pack> out) -> {
 			WeldClient.Started started = WeldClient.started();
@@ -104,7 +109,7 @@ final class ContentPack implements PackResources {
 			};
 			Pack.Metadata metadata = new Pack.Metadata(
 				Component.literal("Blocks and items of a server built with Weld"), PackCompatibility.COMPATIBLE, FeatureFlagSet.of(), List.of());
-			out.accept(new Pack(location, resources, metadata, new PackSelectionConfig(true, Pack.Position.TOP, true)));
+			out.accept(new Pack(location, resources, metadata, new PackSelectionConfig(true, Pack.Position.BOTTOM, true)));
 		};
 	}
 
