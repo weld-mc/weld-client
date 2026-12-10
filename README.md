@@ -1,6 +1,6 @@
 # Weld Client
 
-The client side of [Weld](https://github.com/Sjims05/weld): a Fabric mod that lets Minecraft know the blocks
+The client side of [Weld](https://github.com/weld-mc/weld): a Fabric mod that lets Minecraft know the blocks
 and items of a server built with Weld, so the server can send their real ids and players see the real thing.
 In Weld's design it's "the companion" (`docs/design/phase2.md` §3 in the Weld repo).
 
