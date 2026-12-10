@@ -1,0 +1,41 @@
+plugins {
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+// Weld Client is client-only. Of Fabric API it uses two modules: the registry one (vanilla locks its
+// registries before mods start; this lets mods add blocks and items) and the resource loader (so a
+// mod's own models, textures and names are loaded).
+dependencies {
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	implementation fabricApi.module("fabric-registry-sync-v0", project.fabric_api_version)
+	implementation fabricApi.module("fabric-resource-loader-v1", project.fabric_api_version)
+}
+
+processResources {
+	def version = project.version
+	inputs.property "version", version
+	filesMatching("fabric.mod.json") {
+		expand "version": version
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 25
+}
+
+java {
+	sourceCompatibility = JavaVersion.VERSION_25
+	targetCompatibility = JavaVersion.VERSION_25
+}
+
+// Spike switch: `gradlew runClient -Pspike.lateRegister` tries adding a block after startup.
+loom {
+	runs {
+		client {
+			if (project.hasProperty("spike.lateRegister")) {
+				vmArg "-Dweld.spike.lateRegister=true"
+			}
+		}
+	}
+}
