@@ -1,0 +1,137 @@
+package com.sjims.weldclient;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeSet;
+import java.util.function.Function;
+
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.util.valueproviders.ConstantInt;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.DropExperienceBlock;
+import net.minecraft.world.level.block.RedstoneLampBlock;
+import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.block.state.BlockState;
+
+/**
+ * Registers a bundle's blocks and items at startup, in the server's order, so they get the server's
+ * ids. All or nothing: every check runs first (registries can't remove an entry, so a failure halfway
+ * would leave wrong ids behind).
+ */
+final class ContentRegistrar {
+	/**
+	 * The block classes a modded block may copy, each made from properties alone. A block of the same
+	 * class as its `copy_of` has the same block states, which the ids depend on. More are added as
+	 * mods need them; an unknown class is refused rather than guessed.
+	 */
+	static final Map<Class<? extends Block>, Function<BlockBehaviour.Properties, Block>> BLOCK_CLASSES = Map.of(
+		Block.class, Block::new,
+		DropExperienceBlock.class, p -> new DropExperienceBlock(ConstantInt.ZERO, p),
+		RedstoneLampBlock.class, RedstoneLampBlock::new);
+
+	/** Vanilla's counts in this game, measured before anything is registered. */
+	record Counts(int blocks, int states, int items) {
+		static Counts now() {
+			return new Counts(BuiltInRegistries.BLOCK.size(), Block.BLOCK_STATE_REGISTRY.size(), BuiltInRegistries.ITEM.size());
+		}
+	}
+
+	private ContentRegistrar() {}
+
+	/** Whether these entries can be registered in this game, with the server's ids. */
+	static List<String> problems(ContentList content, Counts vanilla) {
+		List<String> problems = new ArrayList<>();
+		if (vanilla.blocks() != content.vanilla_blocks() || vanilla.states() != content.vanilla_states()
+			|| vanilla.items() != content.vanilla_items()) {
+			TreeSet<String> others = new TreeSet<>();
+			BuiltInRegistries.BLOCK.keySet().forEach(id -> addIfModded(others, id));
+			BuiltInRegistries.ITEM.keySet().forEach(id -> addIfModded(others, id));
+			problems.add(others.isEmpty()
+				? "the server's vanilla content differs from this game's, so the ids wouldn't match"
+				: "another mod added blocks or items first (" + String.join(", ", others) + "), so the ids wouldn't match");
+		}
+		for (ContentList.Entry e : content.blocks()) {
+			Block source = BuiltInRegistries.BLOCK.getValue(Identifier.parse(e.copy_of()));
+			if (!BLOCK_CLASSES.containsKey(source.getClass())) {
+				problems.add(e.id() + " copies " + e.copy_of() + " (" + source.getClass().getSimpleName()
+					+ "), a kind of block this Weld Client can't make yet: update Weld Client");
+			}
+		}
+		return problems;
+	}
+
+	private static void addIfModded(TreeSet<String> namespaces, Identifier id) {
+		if (!id.getNamespace().equals(Identifier.DEFAULT_NAMESPACE)) {
+			namespaces.add(id.getNamespace());
+		}
+	}
+
+	/** Registers every entry, in order. Call only after {@link #problems} found none. */
+	static void register(ContentList content) {
+		for (ContentList.Entry e : content.entries()) {
+			Identifier id = e.identifier();
+			switch (e.kind()) {
+				case "block" -> {
+					Block source = BuiltInRegistries.BLOCK.getValue(Identifier.parse(e.copy_of()));
+					ResourceKey<Block> key = ResourceKey.create(Registries.BLOCK, id);
+					Block block = BLOCK_CLASSES.get(source.getClass()).apply(BlockBehaviour.Properties.ofFullCopy(source).setId(key));
+					// Fabric's registry module numbers the new block's states after the ones before it.
+					Registry.register(BuiltInRegistries.BLOCK, key, block);
+				}
+				case "block_item" -> {
+					Block block = BuiltInRegistries.BLOCK.getValue(id);
+					ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, id);
+					BlockItem item = new BlockItem(block, new Item.Properties().setId(key).useBlockDescriptionPrefix());
+					Registry.register(BuiltInRegistries.ITEM, key, item);
+					item.registerBlocks(Item.BY_BLOCK, item);
+				}
+				case "item" -> {
+					ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, id);
+					Registry.register(BuiltInRegistries.ITEM, key, new Item(new Item.Properties().setId(key)));
+				}
+				default -> throw new IllegalStateException("unknown kind " + e.kind());
+			}
+		}
+	}
+
+	/**
+	 * After the game has loaded: whether every entry has the server's id (the n-th modded block is
+	 * vanilla's count + n, its states follow on, and so on). A mod that registered after Weld Client
+	 * doesn't change these; one that registered before it does.
+	 *
+	 * @return the first wrong id, or null when they all match
+	 */
+	static String idProblem(ContentList content) {
+		int block = content.vanilla_blocks();
+		int state = content.vanilla_states();
+		for (ContentList.Entry e : content.blocks()) {
+			Block b = BuiltInRegistries.BLOCK.getValue(e.identifier());
+			if (BuiltInRegistries.BLOCK.getId(b) != block) {
+				return e.id() + " has block id " + BuiltInRegistries.BLOCK.getId(b) + ", the server's is " + block;
+			}
+			for (BlockState s : b.getStateDefinition().getPossibleStates()) {
+				if (Block.BLOCK_STATE_REGISTRY.getId(s) != state) {
+					return s + " has state id " + Block.BLOCK_STATE_REGISTRY.getId(s) + ", the server's is " + state;
+				}
+				state++;
+			}
+			block++;
+		}
+		int item = content.vanilla_items();
+		for (ContentList.Entry e : content.items()) {
+			int actual = BuiltInRegistries.ITEM.getId(BuiltInRegistries.ITEM.getValue(e.identifier()));
+			if (actual != item) {
+				return e.id() + " has item id " + actual + ", the server's is " + item;
+			}
+			item++;
+		}
+		return null;
+	}
+}

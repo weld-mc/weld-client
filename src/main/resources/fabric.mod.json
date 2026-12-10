@@ -4,15 +4,27 @@
 	"version": "${version}",
 	"name": "Weld Client",
 	"description": "Lets the game know the blocks and items of servers built with Weld.",
-	"authors": ["Sjims"],
+	"authors": [
+		"Sjims"
+	],
 	"license": "MIT OR Apache-2.0",
 	"environment": "client",
 	"entrypoints": {
-		"main": ["com.sjims.weldclient.WeldClient"]
+		"main": [
+			"com.sjims.weldclient.WeldClient"
+		]
 	},
 	"depends": {
 		"fabricloader": ">=0.20.1",
 		"minecraft": "26.3",
-		"java": ">=25"
+		"java": ">=25",
+		"fabric-networking-api-v1": "*",
+		"fabric-registry-sync-v0": "*"
+	},
+	"mixins": [
+		"weld_client.mixins.json"
+	],
+	"contact": {
+		"sources": "https://github.com/weld-mc/weld-client"
 	}
 }

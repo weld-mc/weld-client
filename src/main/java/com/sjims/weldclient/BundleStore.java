@@ -1,0 +1,308 @@
+package com.sjims.weldclient;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Enumeration;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+
+/**
+ * The bundles Weld Client has (Weld design, phase2 §3, "Weld Client v1"), in
+ * `config/weld-client/`:
+ *
+ * <pre>
+ * bundles/&lt;sha256&gt;.zip   every bundle downloaded, the most recently used kept
+ * state.json              which is active, which is pending (downloaded, not yet started), start failures
+ * starting                the start marker: the hash being started, removed once the game has loaded
+ * </pre>
+ *
+ * A new bundle is pending until a start with it finishes; only then does it become active. A start that
+ * doesn't finish (a crash, a hang, a failed resource reload) leaves the marker behind; after two such
+ * starts the bundle is set aside and the game starts without it. A server offering a set-aside bundle
+ * gets a mismatch instead of a new download, so a broken bundle can't loop.
+ */
+final class BundleStore {
+	/** Biggest bundle accepted (the server warns past 8 MiB). */
+	static final long MAX_BUNDLE = 64L * 1024 * 1024;
+	/** Room kept for bundles, oldest out first (never the active or pending one). */
+	static final long KEEP_BYTES = 256L * 1024 * 1024;
+	/** Most entries accepted in a bundle. */
+	static final int MAX_FILES = 20_000;
+	/** Failed starts before a bundle is set aside. */
+	static final int FAILED_STARTS = 2;
+
+	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+
+	/** What `state.json` holds. */
+	static final class State {
+		String active;
+		String pending;
+		Map<String, Integer> failedStarts = new LinkedHashMap<>();
+		Set<String> setAside = new LinkedHashSet<>();
+		Map<String, Long> lastUsed = new LinkedHashMap<>();
+	}
+
+	private final Path dir;
+	private final Path bundles;
+	private State state;
+
+	BundleStore(Path dir) throws IOException {
+		this.dir = dir;
+		this.bundles = dir.resolve("bundles");
+		Files.createDirectories(bundles);
+		Path file = dir.resolve("state.json");
+		State read = null;
+		if (Files.exists(file)) {
+			try {
+				read = GSON.fromJson(Files.readString(file), State.class);
+			} catch (RuntimeException e) {
+				WeldClient.LOG.warn("Can't read {}; starting from scratch", file, e);
+			}
+		}
+		state = read != null ? read : new State();
+		if (state.failedStarts == null) state.failedStarts = new LinkedHashMap<>();
+		if (state.setAside == null) state.setAside = new LinkedHashSet<>();
+		if (state.lastUsed == null) state.lastUsed = new LinkedHashMap<>();
+	}
+
+	synchronized String active() {
+		return state.active;
+	}
+
+	synchronized String pending() {
+		return state.pending;
+	}
+
+	synchronized boolean isSetAside(String hash) {
+		return state.setAside.contains(hash);
+	}
+
+	synchronized boolean has(String hash) {
+		return Files.exists(path(hash));
+	}
+
+	Path path(String hash) {
+		return bundles.resolve(hash + ".zip");
+	}
+
+	/**
+	 * At startup: if the last start didn't finish, count it against that bundle, and set the bundle
+	 * aside after {@link #FAILED_STARTS} of them. Then the bundle to start with: the pending one if
+	 * any, else the active one.
+	 */
+	synchronized String chooseAtStartup() throws IOException {
+		Path marker = dir.resolve("starting");
+		if (Files.exists(marker)) {
+			String hash = Files.readString(marker).strip();
+			int failures = state.failedStarts.merge(hash, 1, Integer::sum);
+			WeldClient.LOG.warn("The last start with bundle {} didn't finish ({} time(s))", hash, failures);
+			if (failures >= FAILED_STARTS) {
+				WeldClient.LOG.error("Setting bundle {} aside: the game didn't start with it {} times", hash, failures);
+				state.setAside.add(hash);
+				state.failedStarts.remove(hash);
+				if (hash.equals(state.pending)) state.pending = null;
+				if (hash.equals(state.active)) state.active = null;
+			}
+			Files.delete(marker);
+			save();
+		}
+		return state.pending != null ? state.pending : state.active;
+	}
+
+	/** Before registering: the marker that says a start with this bundle is under way. */
+	void markStarting(String hash) throws IOException {
+		Files.writeString(dir.resolve("starting"), hash);
+	}
+
+	/** Once the game has loaded with this bundle: it's the active one now. */
+	synchronized void startedCleanly(String hash) throws IOException {
+		Files.deleteIfExists(dir.resolve("starting"));
+		state.failedStarts.remove(hash);
+		if (hash.equals(state.pending)) {
+			state.active = hash;
+			state.pending = null;
+		}
+		state.lastUsed.put(hash, System.currentTimeMillis());
+		save();
+	}
+
+	/** A bundle already here becomes the one to start with next time. */
+	synchronized void makePending(String hash) throws IOException {
+		state.pending = hash.equals(state.active) ? null : hash;
+		state.lastUsed.put(hash, System.currentTimeMillis());
+		save();
+	}
+
+	/**
+	 * Stores a downloaded bundle: checks it (hash, entries, content list), writes it to a temporary file
+	 * and moves it into place, and makes it pending.
+	 *
+	 * @return the problems found; empty when it was stored
+	 */
+	List<String> store(String hash, byte[] bytes, int vanillaBlocks, int vanillaStates, int vanillaItems) throws IOException {
+		if (!sha256(bytes).equals(hash)) {
+			return List.of("the download doesn't match its hash");
+		}
+		Path temp = Files.createTempFile(bundles, hash, ".part");
+		try {
+			Files.write(temp, bytes);
+			List<String> problems = new ArrayList<>();
+			ContentList content = read(temp, problems);
+			if (content != null) {
+				problems.addAll(content.problems());
+				if (problems.isEmpty()
+					&& (content.vanilla_blocks() != vanillaBlocks || content.vanilla_states() != vanillaStates || content.vanilla_items() != vanillaItems)) {
+					problems.add("the server's vanilla content differs from this game's, so the ids wouldn't match");
+				}
+			}
+			if (!problems.isEmpty()) {
+				return problems;
+			}
+			try {
+				Files.move(temp, path(hash), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+			} catch (AtomicMoveNotSupportedException e) {
+				Files.move(temp, path(hash), StandardCopyOption.REPLACE_EXISTING);
+			}
+		} finally {
+			Files.deleteIfExists(temp);
+		}
+		makePending(hash);
+		evict();
+		return List.of();
+	}
+
+	/**
+	 * Opens a stored bundle for a start: its hash checked again, its entries and content list read.
+	 *
+	 * @return the content list, or null with the problems added
+	 */
+	ContentList open(String hash, List<String> problems) throws IOException {
+		Path file = path(hash);
+		if (!Files.exists(file)) {
+			problems.add("bundle " + hash + " is missing");
+			return null;
+		}
+		if (!sha256(Files.readAllBytes(file)).equals(hash)) {
+			problems.add("bundle " + hash + " changed on disk");
+			return null;
+		}
+		ContentList content = read(file, problems);
+		if (content != null) {
+			problems.addAll(content.problems());
+		}
+		return problems.isEmpty() ? content : null;
+	}
+
+	/**
+	 * Reads a bundle with the zip reader the game uses: only `pack.mcmeta`, `weld/` and the mods' own
+	 * `assets/` (never `assets/minecraft/`), no path tricks, within the limits; then its content list.
+	 */
+	static ContentList read(Path file, List<String> problems) {
+		try (ZipFile zip = new ZipFile(file.toFile())) {
+			long total = 0;
+			int count = 0;
+			Enumeration<? extends ZipEntry> entries = zip.entries();
+			while (entries.hasMoreElements()) {
+				ZipEntry e = entries.nextElement();
+				String name = e.getName();
+				if (++count > MAX_FILES) {
+					problems.add("more than " + MAX_FILES + " files");
+					return null;
+				}
+				total += Math.max(e.getSize(), 0);
+				if (total > MAX_BUNDLE) {
+					problems.add("larger than " + MAX_BUNDLE / (1024 * 1024) + " MiB");
+					return null;
+				}
+				if (!allowedEntry(name)) {
+					problems.add("it contains a file it may not: " + name);
+					return null;
+				}
+			}
+			ZipEntry contentEntry = zip.getEntry("weld/content.json");
+			if (contentEntry == null) {
+				problems.add("it has no content list");
+				return null;
+			}
+			try (InputStream in = zip.getInputStream(contentEntry)) {
+				return ContentList.parse(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+			}
+		} catch (IOException | IllegalArgumentException e) {
+			problems.add("it can't be read: " + e.getMessage());
+			return null;
+		}
+	}
+
+	static boolean allowedEntry(String name) {
+		if (name.isEmpty() || name.startsWith("/") || name.contains("\\") || name.contains(":")) {
+			return false;
+		}
+		for (String part : name.split("/")) {
+			if (part.equals("..") || part.equals(".")) {
+				return false;
+			}
+		}
+		if (name.equals("pack.mcmeta") || name.equals("weld/") || name.startsWith("weld/")) {
+			return true;
+		}
+		return name.startsWith("assets/") && !name.startsWith("assets/minecraft/") && !name.equals("assets/");
+	}
+
+	static String sha256(byte[] bytes) {
+		try {
+			return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+		} catch (NoSuchAlgorithmException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	/** Drops the least recently used bundles past {@link #KEEP_BYTES}, never the active or pending one. */
+	private synchronized void evict() throws IOException {
+		List<Path> files;
+		try (var stream = Files.list(bundles)) {
+			files = new ArrayList<>(stream.filter(p -> p.toString().endsWith(".zip")).toList());
+		}
+		files.sort(Comparator.comparingLong(p -> -state.lastUsed.getOrDefault(hashOf(p), 0L)));
+		long kept = 0;
+		for (Path p : files) {
+			String hash = hashOf(p);
+			kept += Files.size(p);
+			if (kept > KEEP_BYTES && !hash.equals(state.active) && !hash.equals(state.pending)) {
+				Files.delete(p);
+				state.lastUsed.remove(hash);
+				WeldClient.LOG.info("Removed bundle {} (least recently used)", hash);
+			}
+		}
+		save();
+	}
+
+	private static String hashOf(Path p) {
+		String name = p.getFileName().toString();
+		return name.substring(0, name.length() - ".zip".length());
+	}
+
+	private void save() throws IOException {
+		Path file = dir.resolve("state.json");
+		Path temp = dir.resolve("state.json.part");
+		Files.writeString(temp, GSON.toJson(state));
+		Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+	}
+}
