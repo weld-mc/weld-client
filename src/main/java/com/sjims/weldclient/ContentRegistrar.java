@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.TreeSet;
 import java.util.function.Function;
 
+import com.sjims.weldclient.mixin.PropertiesAccessor;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -81,7 +82,15 @@ final class ContentRegistrar {
 				case "block" -> {
 					Block source = BuiltInRegistries.BLOCK.getValue(Identifier.parse(e.copy_of()));
 					ResourceKey<Block> key = ResourceKey.create(Registries.BLOCK, id);
-					Block block = BLOCK_CLASSES.get(source.getClass()).apply(BlockBehaviour.Properties.ofFullCopy(source).setId(key));
+					// The source's settings, then the block's own as the server has them (breaking, sliding);
+					// a format 1 bundle has none, so the copy's stay.
+					BlockBehaviour.Properties properties = BlockBehaviour.Properties.ofFullCopy(source).setId(key);
+					ContentList.BlockSettings own = e.block();
+					if (own != null) {
+						properties.strength(own.destroy_time(), own.explosion_resistance()).friction(own.friction());
+						((PropertiesAccessor) properties).weld$setRequiresCorrectToolForDrops(own.requires_tool());
+					}
+					Block block = BLOCK_CLASSES.get(source.getClass()).apply(properties);
 					// Fabric's registry module numbers the new block's states after the ones before it.
 					Registry.register(BuiltInRegistries.BLOCK, key, block);
 				}

@@ -38,6 +38,10 @@ import com.google.gson.GsonBuilder;
  * doesn't finish (a crash, a hang, a failed resource reload) leaves the marker behind; after two such
  * starts the bundle is set aside and the game starts without it. A server offering a set-aside bundle
  * gets a mismatch instead of a new download, so a broken bundle can't loop.
+ *
+ * Each server's latest bundle is remembered (by its address): when a server moves to a new bundle, the old
+ * one is deleted once nothing needs it (no other server's latest, not active or pending), so one server
+ * never keeps two.
  */
 final class BundleStore {
 	/** Biggest bundle accepted (the server warns past 8 MiB). */
@@ -58,6 +62,10 @@ final class BundleStore {
 		Map<String, Integer> failedStarts = new LinkedHashMap<>();
 		Set<String> setAside = new LinkedHashSet<>();
 		Map<String, Long> lastUsed = new LinkedHashMap<>();
+		/** Each server's latest bundle, by the address the player joined with. */
+		Map<String, String> servers = new LinkedHashMap<>();
+		/** Bundles a server moved away from, deleted once nothing needs them. */
+		Set<String> replaced = new LinkedHashSet<>();
 	}
 
 	private final Path dir;
@@ -81,6 +89,37 @@ final class BundleStore {
 		if (state.failedStarts == null) state.failedStarts = new LinkedHashMap<>();
 		if (state.setAside == null) state.setAside = new LinkedHashSet<>();
 		if (state.lastUsed == null) state.lastUsed = new LinkedHashMap<>();
+		if (state.servers == null) state.servers = new LinkedHashMap<>();
+		if (state.replaced == null) state.replaced = new LinkedHashSet<>();
+	}
+
+	/** A server offered this bundle: it's that server's latest now, and the one before it is replaced. */
+	synchronized void offeredBy(String server, String hash) throws IOException {
+		String before = state.servers.put(server, hash);
+		if (before != null && !before.equals(hash)) {
+			state.replaced.add(before);
+			WeldClient.LOG.info("Server {} moved from bundle {} to {}", server, before, hash);
+		} else if (before == null) {
+			WeldClient.LOG.info("Server {} uses bundle {}", server, hash);
+		}
+		state.replaced.remove(hash);
+		removeReplaced();
+	}
+
+	/** Deletes the replaced bundles nothing needs any more (the active one waits for the next start). */
+	private void removeReplaced() throws IOException {
+		for (var it = state.replaced.iterator(); it.hasNext();) {
+			String hash = it.next();
+			if (hash.equals(state.active) || hash.equals(state.pending) || state.servers.containsValue(hash)) {
+				continue;
+			}
+			if (Files.deleteIfExists(path(hash))) {
+				WeldClient.LOG.info("Removed bundle {} (its server has a newer one)", hash);
+			}
+			state.lastUsed.remove(hash);
+			it.remove();
+		}
+		save();
 	}
 
 	synchronized String active() {
@@ -141,7 +180,7 @@ final class BundleStore {
 			state.pending = null;
 		}
 		state.lastUsed.put(hash, System.currentTimeMillis());
-		save();
+		removeReplaced();
 	}
 
 	/** A bundle already here becomes the one to start with next time. */

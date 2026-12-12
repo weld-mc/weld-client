@@ -7,9 +7,11 @@ import java.util.List;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 
+import com.sjims.weldclient.mixin.ListenerAccessor;
 import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking;
 import net.fabricmc.fabric.api.networking.v1.PacketSender;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.StreamCodec;
@@ -68,7 +70,7 @@ final class Handshake {
 			PayloadTypeRegistry.clientboundConfiguration().register(t, codec(t));
 		}
 		PayloadTypeRegistry.serverboundConfiguration().register(HELLO_REPLY, codec(HELLO_REPLY));
-		ClientConfigurationNetworking.registerGlobalReceiver(HELLO, (p, ctx) -> guarded(ctx.responseSender(), () -> onHello(p.bytes(), ctx.responseSender())));
+		ClientConfigurationNetworking.registerGlobalReceiver(HELLO, (p, ctx) -> guarded(ctx.responseSender(), () -> onHello(p.bytes(), ctx.responseSender(), ((ListenerAccessor) ctx.packetListener()).weld$serverData())));
 		ClientConfigurationNetworking.registerGlobalReceiver(BUNDLE, (p, ctx) -> guarded(ctx.responseSender(), () -> onChunk(p.bytes())));
 		ClientConfigurationNetworking.registerGlobalReceiver(BUNDLE_END, (p, ctx) -> guarded(ctx.responseSender(), () -> onEnd(ctx.responseSender())));
 	}
@@ -84,7 +86,7 @@ final class Handshake {
 		}
 	}
 
-	private static void onHello(byte[] bytes, PacketSender sender) {
+	private static void onHello(byte[] bytes, PacketSender sender, ServerData server) {
 		FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.wrappedBuffer(bytes));
 		int protocol = buf.readVarInt();
 		download = null;
@@ -100,9 +102,12 @@ final class Handshake {
 		String minecraft = buf.readUtf(64);
 		String hash = HexFormat.of().formatHex(sha);
 		WeldClient.LOG.info("The server's content: bundle {} ({} bytes, format {}, Minecraft {})", hash, size, format, minecraft);
+		rememberServer(server, hash);
 
 		if (format > ContentList.BUNDLE_FORMAT) {
 			reply(sender, MISMATCH, "this server's content is in a newer format: update Weld Client");
+		} else if (format < ContentList.MIN_BUNDLE_FORMAT) {
+			reply(sender, MISMATCH, "this server's content is in a format this Weld Client no longer reads: the server needs a newer Weld");
 		} else if (!minecraft.equals(ContentList.gameVersion())) {
 			reply(sender, MISMATCH, "this server is Minecraft " + minecraft + ", your game is " + ContentList.gameVersion());
 		} else if (WeldClient.store() == null) {
@@ -128,6 +133,18 @@ final class Handshake {
 		} else {
 			download = new Download(hash, size, new ByteArrayOutputStream(size));
 			reply(sender, NEED, null);
+		}
+	}
+
+	/** Notes this bundle as the current server's latest, so the one it had before can go. */
+	private static void rememberServer(ServerData server, String hash) {
+		if (server == null || server.ip == null || WeldClient.store() == null) {
+			return;
+		}
+		try {
+			WeldClient.store().offeredBy(server.ip.strip().toLowerCase(java.util.Locale.ROOT), hash);
+		} catch (java.io.IOException e) {
+			WeldClient.LOG.warn("Can't note the server's bundle", e);
 		}
 	}
 

@@ -20,12 +20,29 @@ import net.minecraft.resources.Identifier;
 public record ContentList(
 	int bundle_format, String minecraft, int vanilla_blocks, int vanilla_states, int vanilla_items, List<Entry> entries) {
 
-	/** The bundle layout this Weld Client reads. */
-	public static final int BUNDLE_FORMAT = 1;
+	/**
+	 * The bundle formats this Weld Client reads: every one from {@code MIN_BUNDLE_FORMAT} to
+	 * {@code BUNDLE_FORMAT}, so the newest Weld Client works on every server for its Minecraft versions.
+	 * Formats only add fields (a missing one means the old way). {@code MIN_BUNDLE_FORMAT} rises only when
+	 * this jar drops its oldest Minecraft version: to the oldest format a server for the oldest one left
+	 * can send (docs/design/phase2.md, "Bundle formats").
+	 */
+	public static final int MIN_BUNDLE_FORMAT = 1;
+	public static final int BUNDLE_FORMAT = 2;
 	/** More entries than any real server needs: a cap against a hostile list. */
 	static final int MAX_ENTRIES = 4096;
 
-	public record Entry(String kind, String id, String copy_of, String looks_like, String name) {
+	/**
+	 * A block's own settings, as the server has them (format 2): the client predicts breaking and sliding
+	 * with these, so a copy of `copy_of`'s would break blocks the server refuses (ghost blocks).
+	 */
+	public record BlockSettings(float destroy_time, float explosion_resistance, float friction, boolean requires_tool) {
+		boolean usable() {
+			return Float.isFinite(destroy_time) && Float.isFinite(explosion_resistance) && Float.isFinite(friction);
+		}
+	}
+
+	public record Entry(String kind, String id, String copy_of, String looks_like, String name, BlockSettings block) {
 		boolean isBlock() {
 			return kind.equals("block");
 		}
@@ -64,8 +81,12 @@ public record ContentList(
 	 */
 	List<String> problems() {
 		List<String> problems = new ArrayList<>();
-		if (bundle_format != BUNDLE_FORMAT) {
-			problems.add("its bundle format is " + bundle_format + ", this Weld Client reads " + BUNDLE_FORMAT + ": update Weld Client");
+		if (bundle_format > BUNDLE_FORMAT) {
+			problems.add("its bundle format is " + bundle_format + ", this Weld Client reads up to " + BUNDLE_FORMAT + ": update Weld Client");
+			return problems;
+		}
+		if (bundle_format < MIN_BUNDLE_FORMAT) {
+			problems.add("its bundle format is " + bundle_format + ", older than this Weld Client reads (" + MIN_BUNDLE_FORMAT + "): the server needs a newer Weld");
 			return problems;
 		}
 		if (!minecraft.equals(gameVersion())) {
@@ -100,6 +121,10 @@ public record ContentList(
 					}
 					if (!isVanilla(looksLike) || !BuiltInRegistries.BLOCK.containsKey(looksLike)) {
 						problems.add(e.id() + ": looks like " + e.looks_like() + ", which isn't a vanilla block");
+					}
+					// Format 1 has none (the copy's settings are kept); from format 2 they're required.
+					if (e.block() == null ? bundle_format >= 2 : !e.block().usable()) {
+						problems.add(e.id() + ": its block settings are missing or not numbers");
 					}
 				}
 				case "item", "block_item" -> {
