@@ -2,6 +2,14 @@
 
 Weld Client's versions. Each step of Weld that changes Weld Client bumps the patch version and gets a `vX.Y.Z` tag.
 
+## 0.1.4
+
+- Bundle format 5: mod screens. A menu type per screen in the server's order (checked after loading, and refused
+  when another mod added menu types first), drawn by one generic screen from the layout: the mod's background or
+  a plain panel with slot squares, progress bars, buttons that send their press to the server. Slots take what
+  the layout says, and shift-clicks follow the server's routes, so the client predicts what the server does.
+- An access widener (`weld_client.classtweaker`) opens vanilla's `MenuType` constructor and `MenuScreens.register`.
+
 ## 0.1.3
 
 - Bundle format 4: each mod's creative tab (its name, the item on it, its items in the server's order), registered
