@@ -1,8 +1,13 @@
 package com.sjims.weldclient;
 
 import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
@@ -13,6 +18,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworkin
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.PacketSender;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
@@ -30,6 +36,10 @@ import net.minecraft.resources.Identifier;
  *         Need: send it; Mismatch: why it can't be used
  * server: weld:bundle {offset, bytes}..., weld:bundle_end   (after Need)
  * </pre>
+ *
+ * <p>Client code (format 7, Weld design client.md 8f): a <i>Ready</i> whose mods' code the player hasn't trusted
+ * for this server leaves without replying and asks ({@link CodeScreens}); after a download or a <i>Cached</i>
+ * switch the client leaves at once and installs while showing it, asking about the code there.
  *
  * Payloads are read as raw bytes and parsed here, so a newer server's extra fields give "update Weld
  * Client" rather than a protocol error. Receivers run on the network thread.
@@ -55,6 +65,15 @@ final class Handshake {
 	private static volatile PacketSender joining;
 
 	private record Download(String hash, int size, ByteArrayOutputStream data) {}
+
+	/**
+	 * The screen to show instead of the disconnect screen, when Weld Client leaves on purpose: set on the network
+	 * thread just before leaving, taken (once) by {@code DisconnectScreenMixin} on the client thread, cleared when a
+	 * new configuration starts, so a stale one never replaces the screen of a later disconnect.
+	 */
+	private static volatile Function<Screen, Screen> leaveScreen;
+	/** Bundles being installed: a hello for one leaves until it's done. */
+	private static final Set<String> INSTALLING = ConcurrentHashMap.newKeySet();
 
 	private Handshake() {}
 
@@ -101,7 +120,10 @@ final class Handshake {
 
 	static void register() {
 		// Every join starts without the server's changes, until its handshake says Ready.
-		ClientConfigurationConnectionEvents.INIT.register((handler, client) -> joining = null);
+		ClientConfigurationConnectionEvents.INIT.register((handler, client) -> {
+			joining = null;
+			leaveScreen = null;
+		});
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> joining = null);
 		for (var t : List.of(HELLO, BUNDLE, BUNDLE_END)) {
 			PayloadTypeRegistry.clientboundConfiguration().register(t, codec(t));
@@ -110,6 +132,19 @@ final class Handshake {
 		ClientConfigurationNetworking.registerGlobalReceiver(HELLO, (p, ctx) -> guarded(ctx.responseSender(), () -> onHello(p.bytes(), ctx.responseSender(), ((ListenerAccessor) ctx.packetListener()).weld$serverData())));
 		ClientConfigurationNetworking.registerGlobalReceiver(BUNDLE, (p, ctx) -> guarded(ctx.responseSender(), () -> onChunk(p.bytes())));
 		ClientConfigurationNetworking.registerGlobalReceiver(BUNDLE_END, (p, ctx) -> guarded(ctx.responseSender(), () -> onEnd(ctx.responseSender())));
+	}
+
+	/** The screen Weld Client asked for when it left (once), or null for vanilla's ({@code DisconnectScreenMixin}). */
+	static Screen takeLeaveScreen(Screen parent) {
+		Function<Screen, Screen> f = leaveScreen;
+		leaveScreen = null;
+		return f == null ? null : f.apply(parent);
+	}
+
+	/** Leaves with Weld Client's own screen instead of the disconnect screen. */
+	private static void leaveWith(PacketSender sender, String reason, Function<Screen, Screen> screen) {
+		leaveScreen = screen;
+		sender.disconnect(Component.literal(reason));
 	}
 
 	/** A receiver that throws would drop the connection with a generic error: say what happened instead. */
@@ -140,6 +175,10 @@ final class Handshake {
 		String hash = HexFormat.of().formatHex(sha);
 		WeldClient.LOG.info("The server's content: bundle {} ({} bytes, format {}, Minecraft {})", hash, size, format, minecraft);
 		rememberServer(server, hash);
+		if (INSTALLING.contains(hash)) {
+			sender.disconnect(Component.literal("Weld Client is still installing this server's content; join again in a moment."));
+			return;
+		}
 
 		if (format > ContentList.BUNDLE_FORMAT) {
 			reply(sender, MISMATCH, "this server's content is in a newer format: update Weld Client");
@@ -154,18 +193,30 @@ final class Handshake {
 		} else if (WeldClient.started() != null && WeldClient.started().hash().equals(hash)) {
 			String problem = WeldClient.problem();
 			if (problem == null) {
+				// Mod code (format 7): only with the player's yes for this server and this code (C4).
+				List<ContentList.Code> code = WeldClient.started().content().code();
+				ConnectionTarget.Target target = ConnectionTarget.current();
+				List<ContentList.Code> untrusted = code == null ? List.of()
+					: target == null ? code : CodeTrust.shared().untrusted(target.key(), code);
+				if (!untrusted.isEmpty()) {
+					WeldClient.LOG.info("Asking whether to run this server's mod code: {}", untrusted.stream().map(ContentList.Code::mod).toList());
+					leaveWith(sender, "Asking whether to run this server's mod code", parent -> CodeScreens.atJoin(parent, target, untrusted));
+					return;
+				}
 				joining = sender;
 				reply(sender, READY, null);
 			} else {
 				reply(sender, MISMATCH, problem);
 			}
 		} else if (WeldClient.store().has(hash)) {
-			try {
+			// Switching off the network thread (8f-3 checks and compiles the code here), with the install screen.
+			CompletableFuture<CodeScreens.Installed> job = install(hash, () -> {
 				WeldClient.store().makePending(hash);
-			} catch (java.io.IOException e) {
-				throw new IllegalStateException("can't switch to this server's content: " + e.getMessage(), e);
-			}
-			replyThenLeave(sender, CACHED, "Switched to this server's content. Restart Minecraft to join.");
+				return Component.literal("Switched to this server's content. Restart Minecraft to join.");
+			});
+			ConnectionTarget.Target target = ConnectionTarget.current();
+			leaveScreen = parent -> CodeScreens.installing(parent, target, job);
+			replyThenLeave(sender, CACHED, "Switching to this server's content…");
 		} else if (size <= 0 || size > BundleStore.MAX_BUNDLE) {
 			reply(sender, MISMATCH, "this server's content is " + size + " bytes, more than Weld Client accepts");
 		} else {
@@ -174,13 +225,20 @@ final class Handshake {
 		}
 	}
 
-	/** Notes this bundle as the current server's latest, so the one it had before can go. */
+	/**
+	 * Notes this bundle as the current server's latest, so the one it had before can go. Keyed by the address
+	 * really connected to ({@link ConnectionTarget}: after a transfer {@code ServerData} names the first server);
+	 * an entry under the old key (the server list's address) moves to it.
+	 */
 	private static void rememberServer(ServerData server, String hash) {
-		if (server == null || server.ip == null || WeldClient.store() == null) {
+		ConnectionTarget.Target target = ConnectionTarget.current();
+		String legacy = server == null || server.ip == null ? null : server.ip.strip().toLowerCase(java.util.Locale.ROOT);
+		String key = target != null ? target.key() : legacy;
+		if (key == null || WeldClient.store() == null) {
 			return;
 		}
 		try {
-			WeldClient.store().offeredBy(server.ip.strip().toLowerCase(java.util.Locale.ROOT), hash);
+			WeldClient.store().offeredBy(key, legacy, hash);
 		} catch (java.io.IOException e) {
 			WeldClient.LOG.warn("Can't note the server's bundle", e);
 		}
@@ -211,24 +269,56 @@ final class Handshake {
 			throw new IllegalStateException("the content download was cut short");
 		}
 		byte[] bytes = d.data().toByteArray();
-		// Hashing and writing off the network thread; then leave with the outcome.
-		Thread.ofVirtual().name("weld-client-store").start(() -> {
-			Component message;
-			try {
-				List<String> problems = WeldClient.store().store(d.hash(), bytes, WeldClient.vanilla().blocks(), WeldClient.vanilla().states(), WeldClient.vanilla().items());
-				if (problems.isEmpty()) {
-					WeldClient.LOG.info("Stored bundle {}; it's used from the next start", d.hash());
-					message = Component.literal("Installed this server's content. Restart Minecraft to join.");
-				} else {
-					WeldClient.LOG.error("Refused the server's content: {}", problems);
-					message = Component.literal("Weld Client can't use this server's content: " + String.join("; ", problems));
-				}
-			} catch (java.io.IOException | RuntimeException e) {
-				WeldClient.LOG.error("Can't store the server's content", e);
-				message = Component.literal("Weld Client couldn't store this server's content: " + e.getMessage());
+		// Leave at once (installing can outlast the 30 s a quiet connection gets, 8f r2), then hash and write off the
+		// network thread, with the install screen following.
+		CompletableFuture<CodeScreens.Installed> job = install(d.hash(), () -> {
+			List<String> problems = WeldClient.store().store(d.hash(), bytes, WeldClient.vanilla().blocks(), WeldClient.vanilla().states(), WeldClient.vanilla().items());
+			if (!problems.isEmpty()) {
+				WeldClient.LOG.error("Refused the server's content: {}", problems);
+				throw new Refused("Weld Client can't use this server's content: " + String.join("; ", problems));
 			}
-			sender.disconnect(message);
+			WeldClient.LOG.info("Stored bundle {}; it's used from the next start", d.hash());
+			return Component.literal("Installed this server's content. Restart Minecraft to join.");
 		});
+		ConnectionTarget.Target target = ConnectionTarget.current();
+		leaveWith(sender, "Installing this server's content…", parent -> CodeScreens.installing(parent, target, job));
+	}
+
+	/** A refusal with the reason for the player. */
+	private static final class Refused extends RuntimeException {
+		Refused(String message) {
+			super(message, null, false, false);
+		}
+	}
+
+	/** Work that installs a bundle and returns what to tell the player. */
+	private interface InstallWork {
+		Component run() throws java.io.IOException;
+	}
+
+	/**
+	 * Installs {@code hash} on a thread of its own (one at a time per bundle: {@link #INSTALLING}), then reads its
+	 * content list for the question. A refusal gives its reason and no content.
+	 */
+	private static CompletableFuture<CodeScreens.Installed> install(String hash, InstallWork work) {
+		INSTALLING.add(hash);
+		CompletableFuture<CodeScreens.Installed> job = new CompletableFuture<>();
+		Thread.ofVirtual().name("weld-client-store").start(() -> {
+			try {
+				Component message = work.run();
+				List<String> problems = new ArrayList<>();
+				ContentList content = WeldClient.store().open(hash, problems);
+				job.complete(new CodeScreens.Installed(message, problems.isEmpty() ? content : null));
+			} catch (Refused e) {
+				job.complete(new CodeScreens.Installed(Component.literal(e.getMessage()), null));
+			} catch (java.io.IOException | RuntimeException e) {
+				WeldClient.LOG.error("Can't install the server's content", e);
+				job.complete(new CodeScreens.Installed(Component.literal("Weld Client couldn't install this server's content: " + e.getMessage()), null));
+			} finally {
+				INSTALLING.remove(hash);
+			}
+		});
+		return job;
 	}
 
 	private static void reply(PacketSender sender, int status, String reason) {

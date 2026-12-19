@@ -101,8 +101,8 @@ class HudKeysTest {
 	}
 
 	@Test
-	void theFormatThisClientReadsIsSix() {
-		assertEquals(6, ContentList.BUNDLE_FORMAT);
+	void anchorsAreVanillasNine() {
+		assertEquals(9, ContentList.ANCHORS.size());
 		assertTrue(ContentList.ANCHORS.contains("bottom_right"));
 	}
 }

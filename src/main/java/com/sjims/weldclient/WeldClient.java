@@ -57,6 +57,7 @@ public final class WeldClient implements ModInitializer {
 	public void onInitialize() {
 		vanilla = ContentRegistrar.Counts.now();
 		Handshake.register();
+		ConnectionTarget.register();
 		HudOverlay.registerPayload();
 		Keys.registerPayload();
 		try {

@@ -23,7 +23,7 @@ import net.minecraft.world.level.block.state.properties.Property;
  */
 public record ContentList(
 	int bundle_format, String minecraft, int vanilla_blocks, int vanilla_states, int vanilla_items, List<Entry> entries,
-	List<Tab> tabs, int vanilla_menu_types, List<Menu> menus, List<Hud> hud, List<Key> keys) {
+	List<Tab> tabs, int vanilla_menu_types, List<Menu> menus, List<Hud> hud, List<Key> keys, List<Code> code) {
 
 	/**
 	 * The bundle formats this Weld Client reads: every one from {@code MIN_BUNDLE_FORMAT} to
@@ -33,7 +33,7 @@ public record ContentList(
 	 * can send (docs/design/phase2.md, "Bundle formats").
 	 */
 	public static final int MIN_BUNDLE_FORMAT = 1;
-	public static final int BUNDLE_FORMAT = 6;
+	public static final int BUNDLE_FORMAT = 7;
 	/** A tab's name longer than this is refused: a cap against a hostile list. */
 	static final int MAX_TAB_NAME = 64;
 	/** More entries than any real server needs: a cap against a hostile list. */
@@ -119,6 +119,16 @@ public record ContentList(
 		"center_right", "bottom_left", "bottom_center", "bottom_right");
 	/** Caps against a hostile list, as the server's (hud.rs, keys.rs). */
 	static final int MAX_HUD = 256, MAX_TEXT = 256, MAX_OFFSET = 4096, MAX_KEYS = 256, MAX_KEY_NAME = 64;
+
+	/**
+	 * A mod's client part (format 7, Weld design client.md 8f): its module is {@code weld/code/<mod>.wasm}; the
+	 * name, version and source are shown when the player is asked to run it, and the hash keys their answer.
+	 */
+	public record Code(String mod, String name, String version, String source, String sha256, long size) {}
+
+	/** At most this many client parts, this large each and in all (8f's budget). */
+	static final int MAX_CODE = 64, MAX_CODE_TEXT = 256;
+	static final long MAX_CODE_SIZE = 8L * 1024 * 1024, MAX_CODE_TOTAL = 32L * 1024 * 1024;
 
 	/** "player": the whole inventory, in routes. */
 	static final String PLAYER = "player";
@@ -254,6 +264,9 @@ public record ContentList(
 		if (keys != null) {
 			problems.addAll(keyProblems(bundle_format, keys, Keys::knownKey));
 		}
+		if (code != null) {
+			problems.addAll(codeProblems(bundle_format, code));
+		}
 		if (tabs != null) {
 			problems.addAll(tabProblems(bundle_format, tabs, items, id -> {
 				Identifier i = Identifier.tryParse(id);
@@ -350,6 +363,51 @@ public record ContentList(
 				}
 				default -> problems.add(which + ": kind \"" + h.kind() + "\" isn't one this Weld Client knows");
 			}
+		}
+		return problems;
+	}
+
+	/**
+	 * Client parts (format 7): one per mod, each with a name, a version, an https source or none, a SHA-256 and a size
+	 * within the caps. (The module itself is checked when it's compiled, 8f-3.)
+	 */
+	static List<String> codeProblems(int format, List<Code> code) {
+		List<String> problems = new ArrayList<>();
+		if (format < 7) {
+			problems.add("client code in a format " + format + " bundle");
+			return problems;
+		}
+		if (code.size() > MAX_CODE) {
+			problems.add("it has " + code.size() + " client parts, more than " + MAX_CODE);
+			return problems;
+		}
+		Set<String> mods = new HashSet<>();
+		long total = 0;
+		for (Code c : code) {
+			if (c == null || c.mod() == null || c.name() == null || c.version() == null || c.source() == null || c.sha256() == null) {
+				problems.add("a client part is incomplete");
+				continue;
+			}
+			String which = "client part of " + c.mod();
+			if (!c.mod().matches("[a-z0-9_]{1,64}") || !mods.add(c.mod())) {
+				problems.add(which + ": not a mod id, or listed twice");
+			}
+			if (c.name().isBlank() || c.name().length() > MAX_CODE_TEXT || c.version().length() > MAX_CODE_TEXT) {
+				problems.add(which + ": its name is empty, or its name or version too long");
+			}
+			if (!c.source().isEmpty() && (!c.source().startsWith("https://") || c.source().length() > MAX_CODE_TEXT || c.source().chars().anyMatch(Character::isWhitespace))) {
+				problems.add(which + ": its source isn't an https:// link");
+			}
+			if (!c.sha256().matches("[0-9a-f]{64}")) {
+				problems.add(which + ": its hash isn't a SHA-256");
+			}
+			if (c.size() <= 0 || c.size() > MAX_CODE_SIZE) {
+				problems.add(which + ": " + c.size() + " bytes, not 1 to " + MAX_CODE_SIZE);
+			}
+			total += Math.max(0, c.size());
+		}
+		if (total > MAX_CODE_TOTAL) {
+			problems.add("its client parts add up to " + total + " bytes, more than " + MAX_CODE_TOTAL);
 		}
 		return problems;
 	}

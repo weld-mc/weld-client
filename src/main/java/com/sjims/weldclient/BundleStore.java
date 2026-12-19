@@ -94,7 +94,23 @@ final class BundleStore {
 	}
 
 	/** A server offered this bundle: it's that server's latest now, and the one before it is replaced. */
+	/** What the store keeps (tests read it). */
+	synchronized State state() {
+		return state;
+	}
+
 	synchronized void offeredBy(String server, String hash) throws IOException {
+		offeredBy(server, null, hash);
+	}
+
+	/** As {@link #offeredBy(String, String)}, first moving an entry under {@code legacy} (an older key) to {@code server}. */
+	synchronized void offeredBy(String server, String legacy, String hash) throws IOException {
+		if (legacy != null && !legacy.equals(server) && !state.servers.containsKey(server)) {
+			String moved = state.servers.remove(legacy);
+			if (moved != null) {
+				state.servers.put(server, moved);
+			}
+		}
 		String before = state.servers.put(server, hash);
 		if (before != null && !before.equals(hash)) {
 			state.replaced.add(before);
@@ -289,9 +305,30 @@ final class BundleStore {
 				problems.add("it has no content list");
 				return null;
 			}
+			ContentList content;
 			try (InputStream in = zip.getInputStream(contentEntry)) {
-				return ContentList.parse(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+				content = ContentList.parse(new String(in.readAllBytes(), StandardCharsets.UTF_8));
 			}
+			// Format 7: each listed client part is in the zip, as large and with the hash the list says (the hash keys
+			// the player's trust, so it must be the module's own).
+			if (content != null && content.code() != null) {
+				for (ContentList.Code c : content.code()) {
+					if (c == null || c.mod() == null) {
+						continue; // ContentList.problems names it
+					}
+					ZipEntry module = zip.getEntry("weld/code/" + c.mod() + ".wasm");
+					if (module == null || module.getSize() != c.size()) {
+						problems.add("the client part of " + c.mod() + " is missing or not the size listed");
+						continue;
+					}
+					try (InputStream in = zip.getInputStream(module)) {
+						if (!sha256(in.readNBytes((int) Math.min(c.size(), ContentList.MAX_CODE_SIZE))).equals(c.sha256())) {
+							problems.add("the client part of " + c.mod() + " doesn't match its hash");
+						}
+					}
+				}
+			}
+			return content;
 		} catch (IOException | IllegalArgumentException e) {
 			problems.add("it can't be read: " + e.getMessage());
 			return null;
