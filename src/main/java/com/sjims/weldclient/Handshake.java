@@ -8,7 +8,9 @@ import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 
 import com.sjims.weldclient.mixin.ListenerAccessor;
+import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.PacketSender;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.minecraft.client.multiplayer.ServerData;
@@ -46,6 +48,11 @@ final class Handshake {
 
 	/** The download under way, if any (one connection at a time). */
 	private static Download download;
+	/**
+	 * Set while joining the Weld server whose content this game started with (it said Ready): only then do
+	 * the server's component changes apply ({@link ComponentCopy}). The connection, to leave on a failure.
+	 */
+	private static volatile PacketSender joining;
 
 	private record Download(String hash, int size, ByteArrayOutputStream data) {}
 
@@ -65,7 +72,37 @@ final class Handshake {
 			});
 	}
 
+	/** Whether the components being built are for the Weld server whose content this is. */
+	static boolean patchesOn() {
+		return joining != null;
+	}
+
+	/**
+	 * A server's component failed to apply at join (format 3): the content doesn't fit this Weld Client. Sets
+	 * the bundle aside, turns the changes off so the join can finish its work, and leaves with the reason.
+	 */
+	static void patchFailed(ComponentCopy.PatchFailure failure) {
+		PacketSender sender = joining;
+		joining = null;
+		WeldClient.LOG.error("This server's content doesn't fit this Weld Client: {}", failure.getMessage(), failure);
+		WeldClient.Started started = WeldClient.started();
+		if (started != null && WeldClient.store() != null) {
+			try {
+				WeldClient.store().setAside(started.hash());
+			} catch (java.io.IOException e) {
+				WeldClient.LOG.error("Can't set bundle {} aside", started.hash(), e);
+			}
+		}
+		if (sender != null) {
+			sender.disconnect(Component.literal("This server's content doesn't fit this Weld Client (" + failure.getMessage()
+				+ "). Update Weld Client; the content is set aside until then."));
+		}
+	}
+
 	static void register() {
+		// Every join starts without the server's changes, until its handshake says Ready.
+		ClientConfigurationConnectionEvents.INIT.register((handler, client) -> joining = null);
+		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> joining = null);
 		for (var t : List.of(HELLO, BUNDLE, BUNDLE_END)) {
 			PayloadTypeRegistry.clientboundConfiguration().register(t, codec(t));
 		}
@@ -117,6 +154,7 @@ final class Handshake {
 		} else if (WeldClient.started() != null && WeldClient.started().hash().equals(hash)) {
 			String problem = WeldClient.problem();
 			if (problem == null) {
+				joining = sender;
 				reply(sender, READY, null);
 			} else {
 				reply(sender, MISMATCH, problem);

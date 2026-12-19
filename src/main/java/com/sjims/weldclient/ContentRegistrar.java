@@ -20,6 +20,7 @@ import net.minecraft.world.level.block.DropExperienceBlock;
 import net.minecraft.world.level.block.RedstoneLampBlock;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.Property;
 
 /**
  * Registers a bundle's blocks and items at startup, in the server's order, so they get the server's
@@ -90,6 +91,11 @@ final class ContentRegistrar {
 						properties.strength(own.destroy_time(), own.explosion_resistance()).friction(own.friction());
 						((PropertiesAccessor) properties).weld$setRequiresCorrectToolForDrops(own.requires_tool());
 					}
+					// Format 3: its own light, else the copy's (copied above, per state).
+					ContentList.Light light = e.light();
+					if (light != null) {
+						properties.lightLevel(state -> Settings.light(light, name -> valueName(state, name)));
+					}
 					Block block = BLOCK_CLASSES.get(source.getClass()).apply(properties);
 					// Fabric's registry module numbers the new block's states after the ones before it.
 					Registry.register(BuiltInRegistries.BLOCK, key, block);
@@ -100,14 +106,39 @@ final class ContentRegistrar {
 					BlockItem item = new BlockItem(block, new Item.Properties().setId(key).useBlockDescriptionPrefix());
 					Registry.register(BuiltInRegistries.ITEM, key, item);
 					item.registerBlocks(Item.BY_BLOCK, item);
+					copyComponents(key, item, e);
 				}
 				case "item" -> {
 					ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, id);
-					Registry.register(BuiltInRegistries.ITEM, key, new Item(new Item.Properties().setId(key)));
+					Item item = new Item(new Item.Properties().setId(key));
+					Registry.register(BuiltInRegistries.ITEM, key, item);
+					copyComponents(key, item, e);
 				}
 				default -> throw new IllegalStateException("unknown kind " + e.kind());
 			}
 		}
+	}
+
+	/** The copy's components, when the copy is an item (a block's copy may be a block without one). */
+	private static void copyComponents(ResourceKey<Item> key, Item item, ContentList.Entry e) {
+		Identifier source = Identifier.parse(e.copy_of());
+		if (BuiltInRegistries.ITEM.containsKey(source)) {
+			ComponentCopy.copy(key, item, ResourceKey.create(Registries.ITEM, source), e.components());
+		}
+	}
+
+	/** A state's value of the property named {@code name}, as text; null when it has no such property. */
+	private static String valueName(BlockState state, String name) {
+		for (Property<?> p : state.getProperties()) {
+			if (p.getName().equals(name)) {
+				return valueName(state, p);
+			}
+		}
+		return null;
+	}
+
+	private static <T extends Comparable<T>> String valueName(BlockState state, Property<T> property) {
+		return property.getName(state.getValue(property));
 	}
 
 	/**

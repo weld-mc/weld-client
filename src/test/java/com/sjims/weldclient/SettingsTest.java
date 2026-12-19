@@ -1,0 +1,78 @@
+package com.sjims.weldclient;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Test;
+
+class SettingsTest {
+	@Test
+	void lightTakesTheLastMatchingRuleElseTheBase() {
+		ContentList.Light light = new ContentList.Light(2, List.of(List.of("lit", "true", "15"), List.of("power", "3", "7")));
+		assertEquals(2, Settings.light(light, Map.of("lit", "false")::get));
+		assertEquals(15, Settings.light(light, Map.of("lit", "true")::get));
+		assertEquals(7, Settings.light(light, Map.of("lit", "true", "power", "3")::get), "the last rule that matches wins");
+		assertEquals(0, Settings.light(new ContentList.Light(0, List.of()), name -> null));
+	}
+
+	@Test
+	void levelsAreWholeNumbersZeroToFifteen() {
+		// Gson reads JSON numbers into strings as they're written: "15", and "15.0" from other writers.
+		assertEquals(15, Settings.level("15"));
+		assertEquals(15, Settings.level("15.0"));
+		assertEquals(-1, Settings.level("16"));
+		assertEquals(-1, Settings.level("1.5"));
+		assertEquals(-1, Settings.level("bright"));
+	}
+
+	@Test
+	void valuesAreBase64OrNull() {
+		assertArrayEquals(new byte[] {16}, Settings.decode("EA=="));
+		assertArrayEquals(new byte[] {(byte) 0xFB, (byte) 0xFF, 0x10}, Settings.decode("+/8Q"));
+		assertNull(Settings.decode(null), "a removed component");
+		assertThrows(IllegalArgumentException.class, () -> Settings.decode("not base64!"));
+	}
+
+	@Test
+	void contentListReadsFormat3Fields() {
+		ContentList list = ContentList.parse("""
+			{ "bundle_format": 3, "minecraft": "26.3", "vanilla_blocks": 1, "vanilla_states": 1, "vanilla_items": 1, "entries": [
+			  { "kind": "block", "id": "t:lamp", "copy_of": "minecraft:redstone_lamp", "looks_like": "minecraft:redstone_lamp", "name": "Lamp",
+			    "block": { "destroy_time": 0.3, "explosion_resistance": 0.3, "friction": 0.6, "requires_tool": false },
+			    "light": { "base": 0, "when": [["lit", "true", 15]] } },
+			  { "kind": "item", "id": "t:snack", "copy_of": "minecraft:emerald", "looks_like": "minecraft:emerald", "name": "Snack",
+			    "components": { "minecraft:max_stack_size": "EA==", "minecraft:damage": null } }
+			] }""");
+		assertEquals(List.of(List.of("lit", "true", "15")), list.entries().get(0).light().when());
+		assertEquals("EA==", list.entries().get(1).components().get("minecraft:max_stack_size"));
+		assertNull(list.entries().get(1).components().get("minecraft:damage"));
+		assertEquals(true, list.entries().get(1).components().containsKey("minecraft:damage"));
+	}
+
+	/** Weld and Weld Client take the same components (bug A4): checked against Weld's source, when it's beside this repo. */
+	@Test
+	void theAllowListMatchesWelds() throws IOException {
+		Path rust = Path.of("../weld/mods/steel/weld_api/src/settings.rs");
+		Assumptions.assumeTrue(Files.exists(rust), "Weld's source isn't beside this repo");
+		String text = Files.readString(rust);
+		Matcher block = Pattern.compile("ALLOWED_COMPONENTS: &\\[&str\\] = &\\[(.*?)\\];", Pattern.DOTALL).matcher(text);
+		Assumptions.assumeTrue(block.find());
+		List<String> theirs = new ArrayList<>();
+		Matcher id = Pattern.compile("\"([a-z0-9_:./-]+)\"").matcher(block.group(1));
+		while (id.find()) {
+			theirs.add(id.group(1));
+		}
+		assertEquals(theirs, Settings.ALLOWED_COMPONENTS);
+	}
+}

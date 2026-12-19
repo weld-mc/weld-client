@@ -134,6 +134,14 @@ final class BundleStore {
 		return state.setAside.contains(hash);
 	}
 
+	/** Sets a bundle aside (it failed on this game), so the next start doesn't use it. */
+	synchronized void setAside(String hash) throws IOException {
+		state.setAside.add(hash);
+		if (hash.equals(state.pending)) state.pending = null;
+		if (hash.equals(state.active)) state.active = null;
+		save();
+	}
+
 	synchronized boolean has(String hash) {
 		return Files.exists(path(hash));
 	}

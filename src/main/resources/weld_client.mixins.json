@@ -2,8 +2,8 @@
 	"required": true,
 	"package": "com.sjims.weldclient.mixin",
 	"compatibilityLevel": "JAVA_25",
-	"mixins": ["PropertiesAccessor"],
-	"client": ["ListenerAccessor", "MinecraftMixin"],
+	"mixins": ["InitializerEntryAccessor", "InitializersAccessor", "PropertiesAccessor"],
+	"client": ["ListenerAccessor", "MinecraftMixin", "RegistryDataCollectorMixin"],
 	"injectors": {
 		"defaultRequire": 1
 	}

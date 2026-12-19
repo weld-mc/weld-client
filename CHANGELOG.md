@@ -2,6 +2,17 @@
 
 Weld Client's versions. Each step of Weld that changes Weld Client bumps the patch version and gets a `vX.Y.Z` tag.
 
+## 0.1.2
+
+- A modded item gets its `copy_of`'s components (stack size, food, tool, durability...): Weld Client replays the
+  copy's component initializers for it. Before, every modded item was a plain 64-stack item on the client.
+- Bundle format 3: the server's item settings (stack size, durability, food, fire resistance) are applied at join
+  on top of the copy's, only for the Weld server the content came from; blocks get their own light per state.
+  Everything new is checked when the bundle is read, against a list of components Weld Client takes.
+- A server's component that fails to apply at join leaves with the mod and item named, and sets the bundle aside,
+  instead of vanilla's generic packet error.
+- JUnit tests (JUnit 5, tests only), including that Weld Client and Weld take the same components.
+
 ## 0.1.1
 
 - Bundle format 2: each block's own breaking and sliding settings (hardness, blast resistance, friction, needs the
