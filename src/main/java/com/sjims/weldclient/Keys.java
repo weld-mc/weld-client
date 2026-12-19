@@ -86,6 +86,16 @@ final class Keys {
 		WeldClient.LOG.info("Registered {} key(s)", mappings.size());
 	}
 
+	/** How many keys the bundle registered (a key's number is its index). */
+	static int count() {
+		return mappings.size();
+	}
+
+	/** Whether the bundle's key {@code index} is held now (client thread). */
+	static boolean isDown(int index) {
+		return mappings.get(index).isDown();
+	}
+
 	/** A key's translation key; the content pack names it ({@link ContentPack}). */
 	static String translationKey(Identifier id) {
 		return "key." + id.getNamespace() + "." + id.getPath();

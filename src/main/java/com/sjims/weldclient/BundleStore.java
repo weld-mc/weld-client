@@ -66,6 +66,8 @@ final class BundleStore {
 		Map<String, String> servers = new LinkedHashMap<>();
 		/** Bundles a server moved away from, deleted once nothing needs them. */
 		Set<String> replaced = new LinkedHashSet<>();
+		/** Each stored bundle's client modules (their SHA-256), so compiled code no bundle uses can go (8f). */
+		Map<String, List<String>> code = new LinkedHashMap<>();
 	}
 
 	private final Path dir;
@@ -91,14 +93,63 @@ final class BundleStore {
 		if (state.lastUsed == null) state.lastUsed = new LinkedHashMap<>();
 		if (state.servers == null) state.servers = new LinkedHashMap<>();
 		if (state.replaced == null) state.replaced = new LinkedHashSet<>();
+		if (state.code == null) state.code = new LinkedHashMap<>();
+		this.codeCache = dir.resolve("code-cache");
 	}
 
-	/** A server offered this bundle: it's that server's latest now, and the one before it is replaced. */
+	private final Path codeCache;
+
+	/** Where compiled client code is kept. */
+	Path codeCache() {
+		return codeCache;
+	}
+
+	/**
+	 * Checks and compiles a stored bundle's client code (the <i>Cached</i> path, and a bundle stored before 8f):
+	 * a refusal deletes the bundle, so it isn't offered again at every join (bug C21).
+	 */
+	List<String> prepare(String hash) throws IOException {
+		List<String> problems = new ArrayList<>();
+		ContentList content = read(path(hash), problems);
+		if (content == null) {
+			return problems;
+		}
+		try (ZipFile zip = new ZipFile(path(hash).toFile())) {
+			CodeCheck.checkAndCompile(zip, content, codeCache);
+		} catch (CodeCheck.Refused e) {
+			WeldClient.LOG.error("Refused bundle {}: {}", hash, e.getMessage(), e.getCause());
+			synchronized (this) {
+				Files.deleteIfExists(path(hash));
+				state.lastUsed.remove(hash);
+				state.code.remove(hash);
+				save();
+			}
+			return List.of(e.getMessage());
+		}
+		noteCode(hash, content);
+		return List.of();
+	}
+
+	/** Records the bundle's client modules, so their compiled code is kept while the bundle is (before compiling). */
+	synchronized void noteCode(String hash, ContentList content) throws IOException {
+		state.code.put(hash, content.code() == null ? List.of() : content.code().stream().map(ContentList.Code::sha256).toList());
+		save();
+	}
+
+	/** Deletes compiled code no stored bundle uses. */
+	private synchronized void pruneCode() {
+		state.code.keySet().removeIf(h -> !Files.exists(path(h)));
+		Set<String> keep = new java.util.HashSet<>();
+		state.code.values().forEach(keep::addAll);
+		CodeCache.prune(codeCache, keep);
+	}
+
 	/** What the store keeps (tests read it). */
 	synchronized State state() {
 		return state;
 	}
 
+	/** A server offered this bundle: it's that server's latest now, and the one before it is replaced. */
 	synchronized void offeredBy(String server, String hash) throws IOException {
 		offeredBy(server, null, hash);
 	}
@@ -135,6 +186,7 @@ final class BundleStore {
 			state.lastUsed.remove(hash);
 			it.remove();
 		}
+		pruneCode();
 		save();
 	}
 
@@ -239,11 +291,19 @@ final class BundleStore {
 			if (!problems.isEmpty()) {
 				return problems;
 			}
+			// Client code (8f): checked and compiled before the bundle is kept; a refusal keeps nothing (C21).
+			try (ZipFile zip = new ZipFile(temp.toFile())) {
+				CodeCheck.checkAndCompile(zip, content, codeCache);
+			} catch (CodeCheck.Refused e) {
+				WeldClient.LOG.error("Refused the server's client code: {}", e.getMessage(), e.getCause());
+				return List.of(e.getMessage());
+			}
 			try {
 				Files.move(temp, path(hash), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 			} catch (AtomicMoveNotSupportedException e) {
 				Files.move(temp, path(hash), StandardCopyOption.REPLACE_EXISTING);
 			}
+			noteCode(hash, content);
 		} finally {
 			Files.deleteIfExists(temp);
 		}
@@ -375,6 +435,7 @@ final class BundleStore {
 				WeldClient.LOG.info("Removed bundle {} (least recently used)", hash);
 			}
 		}
+		pruneCode();
 		save();
 	}
 

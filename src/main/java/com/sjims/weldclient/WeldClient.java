@@ -60,6 +60,7 @@ public final class WeldClient implements ModInitializer {
 		ConnectionTarget.register();
 		HudOverlay.registerPayload();
 		Keys.registerPayload();
+		ClientParts.registerPayload();
 		try {
 			store = new BundleStore(FabricLoader.getInstance().getConfigDir().resolve("weld-client"));
 			String hash = store.chooseAtStartup();
@@ -89,6 +90,8 @@ public final class WeldClient implements ModInitializer {
 			HudOverlay.register(content);
 			Keys.register(content, FabricLoader.getInstance().getConfigDir().resolve("weld-client"));
 			started = new Started(hash, store.path(hash), content);
+			ClientCode.load(started, store);
+			ClientParts.register(content);
 			LOG.info("Registered {} block(s) and {} item(s) from bundle {}", content.blocks().size(), content.items().size(), hash);
 		} catch (IOException e) {
 			problem = "Weld Client couldn't read its folder: " + e.getMessage();

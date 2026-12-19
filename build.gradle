@@ -14,6 +14,13 @@ dependencies {
 	implementation fabricApi.module("fabric-rendering-v1", project.fabric_api_version)
 	implementation fabricApi.module("fabric-key-mapping-api-v1", project.fabric_api_version)
 	implementation fabricApi.module("fabric-lifecycle-events-v1", project.fabric_api_version)
+	// Mods' client code (Weld design client.md 8f): Chicory runs WebAssembly in the JVM, compiling it to Java
+	// classes (its compiler uses ASM, which Fabric Loader already ships, so only Chicory is bundled).
+	implementation "com.dylibso.chicory:runtime:${project.chicory_version}"
+	implementation "com.dylibso.chicory:compiler:${project.chicory_version}"
+	include "com.dylibso.chicory:wasm:${project.chicory_version}"
+	include "com.dylibso.chicory:runtime:${project.chicory_version}"
+	include "com.dylibso.chicory:compiler:${project.chicory_version}"
 	// Tests only: JUnit 5, for the parts that need no running game.
 	testImplementation "org.junit.jupiter:junit-jupiter:5.13.4"
 	testRuntimeOnly "org.junit.platform:junit-platform-launcher"

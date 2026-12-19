@@ -90,5 +90,11 @@ final class WeldScreen extends AbstractContainerScreen<WeldMenu> {
 		} else {
 			g.text(font, title, titleLabelX, titleLabelY, LABEL_COLOR, false);
 		}
+		ClientParts.drawScreen(g, font, menu.layout); // mods' client code, over the screen (8f)
+	}
+
+	/** The mod screen's layout (its place in the content list's menus names it). */
+	ContentList.Menu layout() {
+		return menu.layout;
 	}
 }

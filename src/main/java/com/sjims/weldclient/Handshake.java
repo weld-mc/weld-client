@@ -205,12 +205,17 @@ final class Handshake {
 				}
 				joining = sender;
 				reply(sender, READY, null);
+				ClientParts.join();
 			} else {
 				reply(sender, MISMATCH, problem);
 			}
 		} else if (WeldClient.store().has(hash)) {
 			// Switching off the network thread (8f-3 checks and compiles the code here), with the install screen.
 			CompletableFuture<CodeScreens.Installed> job = install(hash, () -> {
+				List<String> problems = WeldClient.store().prepare(hash);
+				if (!problems.isEmpty()) {
+					throw new Refused("Weld Client can't use this server's content: " + String.join("; ", problems));
+				}
 				WeldClient.store().makePending(hash);
 				return Component.literal("Switched to this server's content. Restart Minecraft to join.");
 			});
