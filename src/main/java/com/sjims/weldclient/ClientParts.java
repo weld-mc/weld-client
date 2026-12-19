@@ -34,6 +34,8 @@ import net.minecraft.world.item.ItemStack;
  */
 final class ClientParts implements PartRunner.Host {
 	static final CustomPacketPayload.Type<Handshake.Raw> CODE_OFF = Handshake.type("code_off");
+	/** Messages between a mod's parts, both ways ({@link ModMessages}). */
+	static final CustomPacketPayload.Type<Handshake.Raw> MOD = Handshake.type("mod");
 	private static final ClientParts INSTANCE = new ClientParts();
 
 	/** A HUD group as its part last set it. */
@@ -51,6 +53,12 @@ final class ClientParts implements PartRunner.Host {
 	private boolean watching;
 	/** Set at <i>Ready</i>; the parts start when play begins (configuration has no play connection yet). */
 	private volatile boolean startAtJoin;
+	/**
+	 * Between the join and the parts' start (they load meanwhile): messages the server sends then wait here, at
+	 * most {@link PartRunner#MAX_MESSAGES_WAITING}, so a join's first message isn't lost. The client thread's own.
+	 */
+	private boolean starting;
+	private final List<ModMessages.Message> early = new java.util.ArrayList<>();
 	// The client thread's own.
 	private boolean[] keysDown = new boolean[0];
 	private int openScreen = -1;
@@ -60,6 +68,8 @@ final class ClientParts implements PartRunner.Host {
 
 	static void registerPayload() {
 		PayloadTypeRegistry.serverboundPlay().register(CODE_OFF, Handshake.codec(CODE_OFF));
+		PayloadTypeRegistry.serverboundPlay().register(MOD, Handshake.codec(MOD));
+		PayloadTypeRegistry.clientboundPlay().register(MOD, Handshake.codec(MOD));
 	}
 
 	/** At startup, for a bundle with client code. */
@@ -72,9 +82,11 @@ final class ClientParts implements PartRunner.Host {
 		ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
 			if (INSTANCE.startAtJoin) {
 				INSTANCE.startAtJoin = false;
+				client.execute(() -> INSTANCE.starting = true);
 				ClientCode.loaded().thenAccept(parts -> client.execute(() -> INSTANCE.start(parts)));
 			}
 		});
+		ClientPlayNetworking.registerGlobalReceiver(MOD, (payload, ctx) -> INSTANCE.received(payload.bytes()));
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> INSTANCE.endAll());
 		net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationConnectionEvents.DISCONNECT.register((handler, client) -> INSTANCE.startAtJoin = false);
 		HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("weld_client", "code"), INSTANCE::drawHud);
@@ -92,8 +104,18 @@ final class ClientParts implements PartRunner.Host {
 
 	private void start(List<CodeCheck.Part> parts) {
 		Minecraft mc = Minecraft.getInstance();
+		List<ModMessages.Message> waiting = List.copyOf(early);
+		early.clear();
+		starting = false;
 		if (mc.getConnection() == null || !running.isEmpty()) {
 			return; // left before the parts were ready, or already running
+		}
+		// The server learns which parts don't run here (refused at the start, or all code off), so its
+		// `has_client_code` is right.
+		for (ContentList.Code code : content.code()) {
+			if (watchdog.allOff() || parts.stream().noneMatch(p -> p.code().mod().equals(code.mod()))) {
+				codeOff(code.mod());
+			}
 		}
 		if (watchdog.allOff()) {
 			WeldClient.LOG.warn("Client code is off until Minecraft restarts (parts didn't stop when asked)");
@@ -114,9 +136,38 @@ final class ClientParts implements PartRunner.Host {
 			p.start();
 			WeldClient.LOG.info("Started the client code of {} {}", part.code().name(), part.code().version());
 		}
+		waiting.forEach(this::deliver);
+	}
+
+	/** A {@code weld:mod} from the server (the client thread): to its mod's part. */
+	private void received(byte[] body) {
+		ModMessages.Message m = ModMessages.read(body);
+		if (m == null) {
+			WeldClient.LOG.debug("Ignored a malformed weld:mod payload");
+		} else if (starting && running.isEmpty()) {
+			if (early.size() < PartRunner.MAX_MESSAGES_WAITING) {
+				early.add(m);
+			}
+		} else {
+			deliver(m);
+		}
+	}
+
+	private void deliver(ModMessages.Message m) {
+		for (PartRunner p : running) {
+			if (p.mod().equals(m.mod())) {
+				p.queue(new PartRunner.Message(m.channel(), m.data()));
+				return;
+			}
+		}
+		WeldClient.LOG.debug("Ignored a weld:mod for {}, which runs no client code here", m.mod());
 	}
 
 	private void endAll() {
+		Minecraft.getInstance().execute(() -> {
+			starting = false;
+			early.clear();
+		});
 		for (PartRunner p : running) {
 			p.end();
 		}
@@ -250,7 +301,12 @@ final class ClientParts implements PartRunner.Host {
 
 	@Override
 	public void send(PartRunner part, String channel, byte[] data) {
-		WeldClient.LOG.debug("{}'s client code sent {} bytes on {} (messages arrive in 8f-4)", part.mod(), data.length, channel);
+		// The part's worker has checked the channel and the size; the connection's send is thread-safe.
+		Minecraft mc = Minecraft.getInstance();
+		var connection = mc.getConnection();
+		if (connection != null && !part.stopped() && running.contains(part)) {
+			connection.send(ClientPlayNetworking.createServerboundPacket(new Handshake.Raw(MOD, ModMessages.body(part.mod(), channel, data))));
+		}
 	}
 
 	@Override
@@ -268,11 +324,18 @@ final class ClientParts implements PartRunner.Host {
 			if (mc.player != null) {
 				mc.player.sendSystemMessage(Component.literal(part.name() + "'s client code was stopped: " + reason).withStyle(net.minecraft.ChatFormatting.YELLOW));
 			}
-			if (mc.getConnection() != null && running.contains(part)) {
-				byte[] mod = part.mod().getBytes(StandardCharsets.UTF_8);
-				mc.getConnection().send(ClientPlayNetworking.createServerboundPacket(new Handshake.Raw(CODE_OFF, mod)));
+			if (running.contains(part)) {
+				codeOff(part.mod());
 			}
 		});
+	}
+
+	/** Tells the server a mod's part doesn't run here: {@code weld:code_off}, the mod's id. */
+	private static void codeOff(String mod) {
+		var connection = Minecraft.getInstance().getConnection();
+		if (connection != null) {
+			connection.send(ClientPlayNetworking.createServerboundPacket(new Handshake.Raw(CODE_OFF, mod.getBytes(StandardCharsets.UTF_8))));
+		}
 	}
 
 	// Drawing, on the render thread.

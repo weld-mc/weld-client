@@ -37,7 +37,8 @@ final class CodeCheck {
 		"set-screen", new int[] {2, 0}, "send", new int[] {4, 0}, "log", new int[] {2, 0}, "subscribe-key", new int[] {2, 1},
 		"subscribe-screen", new int[] {2, 1}, "tick-every", new int[] {1, 0}, "item-number", new int[] {3, 0});
 	/** The exports Weld Client calls, with their parameter counts (all {@code i32}, no results). */
-	static final java.util.Map<String, Integer> EXPORT_PARAMS = java.util.Map.of("init", 0, "on-key", 2, "on-message", 4, "on-screen", 2, "on-tick", 0);
+	static final java.util.Map<String, Integer> EXPORT_PARAMS = java.util.Map.of("init", 0, "on-key", 2, "on-message", 4, "on-screen", 2, "on-tick", 0,
+		"cabi_realloc", 4);
 	static final List<String> EXPORTS = List.of("init", "on-key", "on-message", "on-screen", "on-tick", "memory", "cabi_realloc");
 	static final int MAX_SIZE = 8 * 1024 * 1024, MAX_PAGES = 1024, MAX_FUNCTIONS = 100_000, MAX_GLOBALS = 10_000;
 	static final long MAX_TABLE = 65_536;
@@ -160,7 +161,7 @@ final class CodeCheck {
 			Export e = m.exportSection().getExport(i);
 			Integer params = EXPORT_PARAMS.get(e.name());
 			if (params != null && (e.exportType() != ExternalType.FUNCTION || e.index() < imported
-				|| !shaped(m.functionSection().getFunctionType(e.index() - imported, m.typeSection()), params, 0))) {
+				|| !shaped(m.functionSection().getFunctionType(e.index() - imported, m.typeSection()), params, e.name().equals("cabi_realloc") ? 1 : 0))) {
 				throw new Refused(which + " exports " + e.name() + " with another signature");
 			}
 		}

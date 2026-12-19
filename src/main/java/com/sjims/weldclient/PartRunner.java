@@ -216,7 +216,7 @@ class PartRunner { // not final: the watchdog's test stands one in
 	}
 
 	private void run() {
-		ExportFunction onKey, onScreen, onTick;
+		ExportFunction onKey, onScreen, onTick, onMessage;
 		try {
 			inInit = true;
 			Instance instance = Instance.builder(part.module()).withMachineFactory(part.machine()).withImportValues(imports()).withStart(false).build();
@@ -224,6 +224,8 @@ class PartRunner { // not final: the watchdog's test stands one in
 			onKey = instance.export("on-key");
 			onScreen = instance.export("on-screen");
 			onTick = instance.export("on-tick");
+			onMessage = instance.export("on-message");
+			ExportFunction realloc = instance.export("cabi_realloc");
 			call(instance.export("init"));
 			inInit = false;
 			while (!stopped.get()) {
@@ -240,7 +242,12 @@ class PartRunner { // not final: the watchdog's test stands one in
 						tickPending.set(false);
 						call(onTick);
 					}
-					case Message m -> messagesWaiting.decrementAndGet(); // delivered from 8f-4
+					case Message m -> {
+						messagesWaiting.decrementAndGet();
+						byte[] channel = m.channel().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+						long c = put(realloc, channel), d = put(realloc, m.data());
+						call(onMessage, c, channel.length, d, m.data().length);
+					}
 				}
 			}
 		} catch (InterruptedException e) {
@@ -252,7 +259,25 @@ class PartRunner { // not final: the watchdog's test stands one in
 		}
 	}
 
-	private void call(ExportFunction f, long... args) {
+	/**
+	 * Copies {@code bytes} into the guest's memory, in a buffer its {@code cabi_realloc} hands out, for a call's
+	 * string or list (bug C10: the buffer is checked to lie inside its memory before anything is written). An empty
+	 * one isn't allocated: its pointer is 1, the alignment, as the canonical ABI's guests expect.
+	 */
+	private long put(ExportFunction realloc, byte[] bytes) {
+		if (bytes.length == 0) {
+			return 1;
+		}
+		long ptr = call(realloc, 0, 0, 1, bytes.length)[0] & 0xFFFF_FFFFL;
+		long size = (long) memory.pages() * Memory.PAGE_SIZE;
+		if (ptr == 0 || ptr + bytes.length > size) {
+			throw new GuestAbi.Fault("cabi_realloc gave a buffer outside its memory (" + ptr + ", " + bytes.length + " bytes)");
+		}
+		memory.write((int) ptr, bytes);
+		return ptr;
+	}
+
+	private long[] call(ExportFunction f, long... args) {
 		// A stale interrupt never lands on the next call (bug C19): only a stopped part is interrupted, and it
 		// makes no further calls.
 		if (stopped.get()) {
@@ -262,7 +287,8 @@ class PartRunner { // not final: the watchdog's test stands one in
 		setsThisEvent = 0;
 		currentCall = ++calls;
 		try {
-			f.apply(args);
+			long[] out = f.apply(args);
+			return out == null ? new long[0] : out;
 		} finally {
 			currentCall = 0;
 		}
@@ -321,6 +347,12 @@ class PartRunner { // not final: the watchdog's test stands one in
 			case "send" -> (inst, a) -> {
 				String channel = GuestAbi.string(memory, a[0], a[1], MAX_CHANNEL, "a channel's name");
 				byte[] data = GuestAbi.bytes(memory, a[2], a[3], MAX_BODY, "a message");
+				if (!ModMessages.validChannel(channel)) {
+					throw new GuestAbi.Fault("\"" + channel + "\" is not a channel's name");
+				}
+				if (ModMessages.size(mod(), channel, data.length) > MAX_BODY) {
+					throw new GuestAbi.Fault("a message over " + MAX_BODY + " bytes");
+				}
 				if (sendsThisTick.incrementAndGet() > MAX_SENDS_PER_TICK) {
 					throw new GuestAbi.Fault("more than " + MAX_SENDS_PER_TICK + " messages in a tick");
 				}

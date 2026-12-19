@@ -69,6 +69,11 @@ class PartRunnerTest {
 	}
 
 	static byte[] guest(int[] init, int[] onKey) {
+		return guest(init, onKey, new int[] {0x00, 0x41, 0x00, 0x0b});
+	}
+
+	/** With {@code realloc} as {@code cabi_realloc}'s body. */
+	static byte[] guest(int[] init, int[] onKey, int[] realloc) {
 		ByteArrayOutputStream m = new ByteArrayOutputStream();
 		m.writeBytes(new byte[] {0, 'a', 's', 'm', 1, 0, 0, 0});
 		section(m, 1, new byte[] {0x04, 0x60, 0x00, 0x00, 0x60, 0x02, 0x7f, 0x7f, 0x00, 0x60, 0x04, 0x7f, 0x7f, 0x7f, 0x7f, 0x00,
@@ -89,7 +94,7 @@ class PartRunnerTest {
 		section(m, 7, e.toByteArray());
 		ByteArrayOutputStream c = new ByteArrayOutputStream();
 		vec(c, 6);
-		for (int[] body : new int[][] {init, onKey, EMPTY, EMPTY, EMPTY, {0x00, 0x41, 0x00, 0x0b}}) {
+		for (int[] body : new int[][] {init, onKey, EMPTY, EMPTY, EMPTY, realloc}) {
 			c.write(body.length);
 			for (int b : body) {
 				c.write(b);
@@ -119,6 +124,53 @@ class PartRunnerTest {
 		assertEquals(List.of(new GuestAbi.Text(0, 0, 0xFFFFFFFF, "waving")), host.lastHud);
 		assertEquals(null, host.stopped.get());
 		p.end();
+	}
+
+	@Test
+	void messagesReachThePartAtTheSizeLimits() throws Exception {
+		// Bug C10: strings and lists into the guest through its own cabi_realloc, at the limits.
+		FakeHost host = new FakeHost();
+		PartRunner p = new PartRunner(part("hello", hello()), host);
+		p.start();
+		int most = ModMessages.MAX_BODY - ModMessages.size("hello", "hello", 0);
+		p.queue(new PartRunner.Message("hello", new byte[0]));
+		p.queue(new PartRunner.Message("\uD83D\uDE00".repeat(ModMessages.MAX_CHANNEL), new byte[most])); // 64 emoji: 256 bytes, ignored
+		p.queue(new PartRunner.Message("hello", new byte[most]));
+		waitFor(() -> host.logs.size() == 2);
+		assertEquals(List.of("the server said hello (0 bytes)", "the server said hello (" + most + " bytes)"), host.logs);
+		assertEquals(null, host.stopped.get());
+		p.end();
+	}
+
+	@Test
+	void aBufferOutsideItsMemoryStopsThePart() throws Exception {
+		// cabi_realloc answers 0, then the memory's last 6 bytes (65530: too few for 7).
+		for (int[] realloc : new int[][] {{0x00, 0x41, 0x00, 0x0b}, {0x00, 0x41, 0xFA, 0xFF, 0x03, 0x0b}}) {
+			FakeHost host = new FakeHost();
+			PartRunner p = new PartRunner(part("liar", guest(EMPTY, EMPTY, realloc)), host);
+			p.start();
+			p.queue(new PartRunner.Message("channel", new byte[0]));
+			waitFor(() -> host.stopped.get() != null);
+			assertTrue(host.stopped.get().contains("cabi_realloc gave a buffer outside its memory"), host.stopped.get());
+		}
+	}
+
+	@Test
+	void messageBodiesReadBackAndBadOnesAreRefused() {
+		byte[] b = ModMessages.body("example_gems", "polished", new byte[] {1, 2, 3});
+		ModMessages.Message m = ModMessages.read(b);
+		assertEquals("example_gems", m.mod());
+		assertEquals("polished", m.channel());
+		assertEquals(List.of((byte) 1, (byte) 2, (byte) 3), List.of(m.data()[0], m.data()[1], m.data()[2]));
+		assertEquals(b.length, ModMessages.size("example_gems", "polished", 3));
+		assertEquals(null, ModMessages.read(ModMessages.body("example_gems", "", new byte[0])), "an empty channel");
+		assertEquals(null, ModMessages.read(ModMessages.body("Example Gems", "x", new byte[0])), "not a mod id");
+		assertEquals(null, ModMessages.read(ModMessages.body("gems", "c".repeat(65), new byte[0])), "a channel too long");
+		assertEquals(null, ModMessages.read(ModMessages.body("gems", "a\nb", new byte[0])), "a control character");
+		assertEquals(null, ModMessages.read(ModMessages.body("gems", "x", new byte[ModMessages.MAX_BODY])), "over vanilla's limit");
+		assertEquals(null, ModMessages.read(new byte[] {5, 'g'}), "cut short");
+		assertEquals(null, ModMessages.read(new byte[] {(byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, 0}), "a VarInt too long");
+		assertEquals(null, ModMessages.read(new byte[] {4, 'g', 'e', 'm', 's', 2, (byte) 0xC3, 0x28}), "not UTF-8");
 	}
 
 	@Test
