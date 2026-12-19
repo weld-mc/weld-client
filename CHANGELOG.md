@@ -2,6 +2,19 @@
 
 Weld Client's versions. Each step of Weld that changes Weld Client bumps the patch version and gets a `vX.Y.Z` tag.
 
+## 0.1.6
+
+- Bundle format 7: mods' client code (Weld step 8f), WebAssembly run in the game by Chicory 1.7.5 (bundled),
+  compiled to JVM bytecode with no interpreter fallback.
+- **Asks first**: before a server's mod code runs, a screen names the mods and their source links; yes is kept per
+  server and per bundle, no isn't (the question comes back). Without a yes, the server's content isn't started.
+- Checked when downloaded and at every start (the build's checks again, each function's signature, all or
+  nothing, 256 MiB of memory in all); compiled code is cached in `code-cache/` and pruned with the bundles.
+- Each mod's part runs on a thread of its own, fed the player's snapshot, its keys, screens, ticks and the
+  server's messages (`weld:mod`, both ways). What it hands back is checked when it hands it. A watchdog on CPU
+  time switches off a part that takes too long (50 ms a call, 200 ms a second, 2 s of wall-clock time); a part
+  that crashes or misbehaves is switched off too, with a chat line and `weld:code_off` to the server.
+
 ## 0.1.5
 
 - Bundle format 6: HUD elements and keys. Mods' HUD elements (bars, text, icons) are drawn through Fabric's HUD
