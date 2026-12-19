@@ -7,14 +7,18 @@ import java.util.TreeSet;
 import java.util.function.Function;
 
 import com.sjims.weldclient.mixin.PropertiesAccessor;
+import net.fabricmc.fabric.api.creativetab.v1.FabricCreativeModeTab;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.valueproviders.ConstantInt;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.DropExperienceBlock;
 import net.minecraft.world.level.block.RedstoneLampBlock;
@@ -115,6 +119,20 @@ final class ContentRegistrar {
 					copyComponents(key, item, e);
 				}
 				default -> throw new IllegalStateException("unknown kind " + e.kind());
+			}
+		}
+		// Format 4: each mod's creative tab. Fabric's tab module adds pages, so they never take a vanilla
+		// tab's place (bug T3).
+		if (content.tabs() != null) {
+			for (ContentList.Tab t : content.tabs()) {
+				List<Item> items = t.items().stream().map(i -> BuiltInRegistries.ITEM.getValue(Identifier.parse(i))).toList();
+				Item icon = BuiltInRegistries.ITEM.getValue(Identifier.parse(t.icon()));
+				CreativeModeTab tab = FabricCreativeModeTab.builder()
+					.title(Component.literal(t.name()))
+					.icon(() -> new ItemStack(icon))
+					.displayItems((parameters, output) -> items.forEach(output::accept))
+					.build();
+				Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB, ResourceKey.create(Registries.CREATIVE_MODE_TAB, t.key()), tab);
 			}
 		}
 	}

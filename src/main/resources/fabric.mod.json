@@ -19,7 +19,8 @@
 		"minecraft": "26.3",
 		"java": ">=25",
 		"fabric-networking-api-v1": "*",
-		"fabric-registry-sync-v0": "*"
+		"fabric-registry-sync-v0": "*",
+		"fabric-creative-tab-api-v1": "*"
 	},
 	"mixins": [
 		"weld_client.mixins.json"

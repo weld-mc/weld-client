@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonParseException;
@@ -20,7 +21,8 @@ import net.minecraft.world.level.block.state.properties.Property;
  * `weld_api` (bundle.rs).
  */
 public record ContentList(
-	int bundle_format, String minecraft, int vanilla_blocks, int vanilla_states, int vanilla_items, List<Entry> entries) {
+	int bundle_format, String minecraft, int vanilla_blocks, int vanilla_states, int vanilla_items, List<Entry> entries,
+	List<Tab> tabs) {
 
 	/**
 	 * The bundle formats this Weld Client reads: every one from {@code MIN_BUNDLE_FORMAT} to
@@ -30,7 +32,9 @@ public record ContentList(
 	 * can send (docs/design/phase2.md, "Bundle formats").
 	 */
 	public static final int MIN_BUNDLE_FORMAT = 1;
-	public static final int BUNDLE_FORMAT = 3;
+	public static final int BUNDLE_FORMAT = 4;
+	/** A tab's name longer than this is refused: a cap against a hostile list. */
+	static final int MAX_TAB_NAME = 64;
 	/** More entries than any real server needs: a cap against a hostile list. */
 	static final int MAX_ENTRIES = 4096;
 
@@ -49,6 +53,17 @@ public record ContentList(
 	 * states where a property has a value; the last rule that matches wins ({@link Settings#light}).
 	 */
 	public record Light(int base, List<List<String>> when) {}
+
+	/**
+	 * A mod's creative tab (format 4): the item drawn on it, its name, and the mod's items in the server's
+	 * registration order.
+	 */
+	public record Tab(String mod, String icon, String name, List<String> items) {
+		/** The tab's key: {@code <mod>:tab}. */
+		Identifier key() {
+			return Identifier.fromNamespaceAndPath(mod, "tab");
+		}
+	}
 
 	/**
 	 * @param components format 3: an item's components beyond its copy's, by id, each in vanilla's network
@@ -168,6 +183,54 @@ public record ContentList(
 					}
 				}
 				default -> problems.add(e.id() + ": unknown kind " + e.kind());
+			}
+		}
+		if (tabs != null) {
+			problems.addAll(tabProblems(bundle_format, tabs, items, id -> {
+				Identifier i = Identifier.tryParse(id);
+				return isVanilla(i) && BuiltInRegistries.ITEM.containsKey(i);
+			}));
+		}
+		return problems;
+	}
+
+	/**
+	 * Creative tabs (format 4, bug T1): one per mod, named, each item one the list registers, the icon one
+	 * of those or a vanilla item.
+	 */
+	static List<String> tabProblems(int format, List<Tab> tabs, Set<String> items, Predicate<String> vanillaItem) {
+		List<String> problems = new ArrayList<>();
+		if (format < 4) {
+			problems.add("creative tabs in a format " + format + " bundle");
+			return problems;
+		}
+		Set<String> mods = new HashSet<>();
+		for (Tab t : tabs) {
+			if (t == null || t.mod() == null || t.icon() == null || t.name() == null || t.items() == null) {
+				problems.add("a creative tab is incomplete");
+				continue;
+			}
+			String which = "the creative tab of " + t.mod();
+			if (Identifier.tryParse(t.mod() + ":tab") == null || t.mod().equals(Identifier.DEFAULT_NAMESPACE)) {
+				problems.add(which + ": not a mod's name");
+				continue;
+			}
+			if (!mods.add(t.mod())) {
+				problems.add(which + ": listed twice");
+			}
+			if (t.name().isBlank() || t.name().length() > MAX_TAB_NAME) {
+				problems.add(which + ": its name is empty or longer than " + MAX_TAB_NAME);
+			}
+			if (t.items().isEmpty()) {
+				problems.add(which + ": it has no items");
+			}
+			for (String item : t.items()) {
+				if (!items.contains(item)) {
+					problems.add(which + ": " + item + " isn't an item the server registers");
+				}
+			}
+			if (!items.contains(t.icon()) && !vanillaItem.test(t.icon())) {
+				problems.add(which + ": its icon " + t.icon() + " isn't an item");
 			}
 		}
 		return problems;

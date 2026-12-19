@@ -2,6 +2,13 @@
 
 Weld Client's versions. Each step of Weld that changes Weld Client bumps the patch version and gets a `vX.Y.Z` tag.
 
+## 0.1.3
+
+- Bundle format 4: each mod's creative tab (its name, the item on it, its items in the server's order), registered
+  through Fabric's creative tab module, which adds pages so tabs never collide. Needs Fabric API's
+  `fabric-creative-tab-api-v1` (part of Fabric API).
+- Tabs are checked when the bundle is read: every item one the bundle registers, the icon a real item.
+
 ## 0.1.2
 
 - A modded item gets its `copy_of`'s components (stack size, food, tool, durability...): Weld Client replays the
