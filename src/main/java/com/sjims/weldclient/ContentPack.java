@@ -163,6 +163,10 @@ final class ContentPack implements PackResources {
 		Set<String> namespaces = new HashSet<>();
 		if (type == PackType.CLIENT_RESOURCES) {
 			content.entries().forEach(e -> namespaces.add(e.identifier().getNamespace()));
+			// A mod with only keys still names them (format 6).
+			if (content.keys() != null) {
+				content.keys().forEach(k -> namespaces.add(Identifier.parse(k.id()).getNamespace()));
+			}
 		}
 		return namespaces;
 	}
@@ -191,7 +195,7 @@ final class ContentPack implements PackResources {
 		}
 	}
 
-	/** The content list's names, with the bundle's own `en_us.json` (if any) over them, key by key. */
+	/** The content list's names (blocks, items, keys), with the bundle's own `en_us.json` (if any) over them, key by key. */
 	private byte[] mergedNames(String namespace, ZipEntry own) {
 		Map<String, String> names = new TreeMap<>();
 		for (ContentList.Entry e : content.entries()) {
@@ -203,6 +207,16 @@ final class ContentPack implements PackResources {
 				case "block" -> names.put("block." + namespace + "." + id.getPath(), e.name());
 				case "item" -> names.put("item." + namespace + "." + id.getPath(), e.name());
 				default -> {}
+			}
+		}
+		// Keys (format 6): each key's name, and its mod's category's.
+		if (content.keys() != null) {
+			for (ContentList.Key k : content.keys()) {
+				Identifier id = Identifier.parse(k.id());
+				if (id.getNamespace().equals(namespace)) {
+					names.put(Keys.translationKey(id), k.name());
+					names.put(Keys.categoryKey(namespace), k.category());
+				}
 			}
 		}
 		if (own != null) {

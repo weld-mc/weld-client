@@ -86,9 +86,14 @@ final class Keys {
 		WeldClient.LOG.info("Registered {} key(s)", mappings.size());
 	}
 
-	/** The name's translation key; the bundle's {@code assets/weld/lang/en_us.json} names it. */
+	/** A key's translation key; the content pack names it ({@link ContentPack}). */
 	static String translationKey(Identifier id) {
 		return "key." + id.getNamespace() + "." + id.getPath();
+	}
+
+	/** A mod's category's translation key (vanilla's, for the id {@code weld_client:<mod>}). */
+	static String categoryKey(String mod) {
+		return "key.category.weld_client." + mod;
 	}
 
 	/**

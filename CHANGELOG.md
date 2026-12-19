@@ -2,6 +2,17 @@
 
 Weld Client's versions. Each step of Weld that changes Weld Client bumps the patch version and gets a `vX.Y.Z` tag.
 
+## 0.1.5
+
+- Bundle format 6: HUD elements and keys. Mods' HUD elements (bars, text, icons) are drawn through Fabric's HUD
+  element registry from the server's `weld:hud` messages, read strictly. Mods' keys are registered at startup,
+  each mod's in its own category in Controls, named from the bundle; held keys are sent to the server as they
+  change (`weld:key`), and released when a respawn or a new dimension makes a new player.
+- Key bindings are also kept in `config/weld-client/keys.json`, so joining a server with other content doesn't
+  lose them. A mod key on one of vanilla's keys gets a warning in the log.
+- Needs Fabric API's `fabric-rendering-v1`, `fabric-key-mapping-api-v1` and `fabric-lifecycle-events-v1` (all
+  part of Fabric API).
+
 ## 0.1.4
 
 - Bundle format 5: mod screens. A menu type per screen in the server's order (checked after loading, and refused
