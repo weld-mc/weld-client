@@ -1,0 +1,109 @@
+package com.sjims.weldclient;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.tags.TagKey;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.DataSlot;
+import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.ItemStack;
+
+/**
+ * A mod screen's menu on the client, built from its layout (format 5) the way the server builds it
+ * (Weld's menus.rs), so slots and data have the same numbers and the client predicts the clicks and
+ * shift-clicks the server allows (bug M6). The server decides; a wrong guess is corrected by its next
+ * update.
+ */
+final class WeldMenu extends AbstractContainerMenu {
+	final ContentList.Menu layout;
+	private final List<ShiftClicks.Moves> moves;
+	private final List<DataSlot> data = new ArrayList<>();
+
+	WeldMenu(MenuType<?> type, int containerId, Inventory inventory, ContentList.Menu layout) {
+		super(type, containerId);
+		this.layout = layout;
+		SimpleContainer storage = new SimpleContainer(layout.slots().size());
+		for (int i = 0; i < layout.slots().size(); i++) {
+			addSlot(new LayoutSlot(storage, i, layout.slots().get(i)));
+		}
+		if (layout.player_inventory() != null) {
+			addStandardInventorySlots(inventory, layout.player_inventory().get(0), layout.player_inventory().get(1));
+		}
+		for (int i = 0; i < layout.progress().size(); i++) {
+			data.add(addDataSlot(DataSlot.standalone()));
+		}
+		moves = ShiftClicks.of(layout);
+	}
+
+	/** A progress bar's value from the server, 0 to its max. */
+	int data(int bar) {
+		return Math.clamp(data.get(bar).get(), 0, layout.progress().get(bar).max());
+	}
+
+	@Override
+	public ItemStack quickMoveStack(Player player, int index) {
+		Slot slot = slots.get(index);
+		if (!slot.hasItem()) {
+			return ItemStack.EMPTY;
+		}
+		for (ShiftClicks.Moves m : moves) {
+			if (index < m.from() || index >= m.fromEnd()) {
+				continue;
+			}
+			ItemStack stack = slot.getItem();
+			ItemStack before = stack.copy();
+			boolean moved = false;
+			for (int[] t : m.targets()) {
+				if (moveItemStackTo(stack, t[0], t[1], m.backward())) {
+					moved = true;
+					break;
+				}
+			}
+			if (!moved) {
+				return ItemStack.EMPTY;
+			}
+			if (stack.isEmpty()) {
+				slot.setByPlayer(ItemStack.EMPTY);
+			} else {
+				slot.setChanged();
+			}
+			slot.onTake(player, stack);
+			return before;
+		}
+		return ItemStack.EMPTY;
+	}
+
+	@Override
+	public boolean stillValid(Player player) {
+		return true; // the server decides (reach, its block, its mod) and closes the screen
+	}
+
+	/** A screen slot that takes what its layout says. */
+	private static final class LayoutSlot extends Slot {
+		private final ContentList.MenuSlot layout;
+		private final TagKey<net.minecraft.world.item.Item> tag;
+
+		LayoutSlot(SimpleContainer storage, int index, ContentList.MenuSlot layout) {
+			super(storage, index, layout.x(), layout.y());
+			this.layout = layout;
+			this.tag = layout.accepts().equals("tag") ? TagKey.create(Registries.ITEM, Identifier.parse(layout.accepts_id())) : null;
+		}
+
+		@Override
+		public boolean mayPlace(ItemStack stack) {
+			return switch (layout.accepts()) {
+				case "any" -> true;
+				case "item" -> net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals(layout.accepts_id());
+				case "tag" -> stack.is(tag);
+				default -> false;
+			};
+		}
+	}
+}

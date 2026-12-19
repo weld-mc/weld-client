@@ -22,7 +22,7 @@ import net.minecraft.world.level.block.state.properties.Property;
  */
 public record ContentList(
 	int bundle_format, String minecraft, int vanilla_blocks, int vanilla_states, int vanilla_items, List<Entry> entries,
-	List<Tab> tabs) {
+	List<Tab> tabs, int vanilla_menu_types, List<Menu> menus) {
 
 	/**
 	 * The bundle formats this Weld Client reads: every one from {@code MIN_BUNDLE_FORMAT} to
@@ -32,7 +32,7 @@ public record ContentList(
 	 * can send (docs/design/phase2.md, "Bundle formats").
 	 */
 	public static final int MIN_BUNDLE_FORMAT = 1;
-	public static final int BUNDLE_FORMAT = 4;
+	public static final int BUNDLE_FORMAT = 5;
 	/** A tab's name longer than this is refused: a cap against a hostile list. */
 	static final int MAX_TAB_NAME = 64;
 	/** More entries than any real server needs: a cap against a hostile list. */
@@ -64,6 +64,44 @@ public record ContentList(
 			return Identifier.fromNamespaceAndPath(mod, "tab");
 		}
 	}
+
+	/**
+	 * A mod screen (format 5), as Weld's `reg.menu` describes it. Positions are where items are drawn, as in
+	 * vanilla's menus (a slot's 18-pixel square starts one pixel up and left).
+	 *
+	 * @param background a texture drawn at the screen's corner, or null for a plain panel
+	 * @param title      where the title is drawn
+	 * @param player_inventory where the player's inventory's first item is drawn, or null for none
+	 * @param fallback   shift-clicks between the inventory and the hotbar where no route says otherwise
+	 */
+	public record Menu(String id, int width, int height, String background, List<Integer> title, List<MenuSlot> slots,
+		List<Integer> player_inventory, List<Route> routes, boolean fallback, List<Progress> progress, List<Button> buttons) {
+		/** Slots the menu has: the screen's, then the inventory's 27 and the hotbar's 9 (bug M2). */
+		int slotCount() {
+			return slots.size() + (player_inventory == null ? 0 : 36);
+		}
+
+		Identifier identifier() {
+			return Identifier.parse(id);
+		}
+	}
+
+	/** @param accepts "any", "nothing", "item" or "tag" ({@code accepts_id} names which) */
+	public record MenuSlot(String name, int x, int y, String accepts, String accepts_id) {}
+
+	/** Shift-click from a slot (or "player") to the first of these that takes anything. */
+	public record Route(String from, List<String> to, String fill) {}
+
+	/** A bar filled by a data value from 0 to {@code max}, growing {@code towards} "right", "left", "up" or "down". */
+	public record Progress(String name, int x, int y, int width, int height, String sprite, int max, String towards) {}
+
+	/** A button; a press is sent by its place in the list. */
+	public record Button(String name, int x, int y, int width, int height, String label) {}
+
+	/** "player": the whole inventory, in routes. */
+	static final String PLAYER = "player";
+	/** Caps against a hostile list, as the server's (menus.rs). */
+	static final int MAX_MENU_SIZE = 256, MAX_BUTTONS = 64, MAX_MENU_PARTS = 256, MAX_LABEL = 64, MAX_MENUS = 256;
 
 	/**
 	 * @param components format 3: an item's components beyond its copy's, by id, each in vanilla's network
@@ -185,6 +223,9 @@ public record ContentList(
 				default -> problems.add(e.id() + ": unknown kind " + e.kind());
 			}
 		}
+		if (menus != null) {
+			problems.addAll(menuProblems(bundle_format, menus, items));
+		}
 		if (tabs != null) {
 			problems.addAll(tabProblems(bundle_format, tabs, items, id -> {
 				Identifier i = Identifier.tryParse(id);
@@ -234,6 +275,146 @@ public record ContentList(
 			}
 		}
 		return problems;
+	}
+
+	/**
+	 * Mod screens (format 5, bug M5): drawable (inside the screen, within the caps), each part named once,
+	 * routes between parts that exist; what a slot accepts must be an item the list registers or a vanilla
+	 * one, or a tag. The server checks the same before it starts; a server is not trusted.
+	 */
+	static List<String> menuProblems(int format, List<Menu> menus, Set<String> items) {
+		List<String> problems = new ArrayList<>();
+		if (format < 5) {
+			problems.add("mod screens in a format " + format + " bundle");
+			return problems;
+		}
+		if (menus.size() > MAX_MENUS) {
+			problems.add("it has " + menus.size() + " mod screens, more than " + MAX_MENUS);
+			return problems;
+		}
+		Set<String> ids = new HashSet<>();
+		for (Menu m : menus) {
+			if (m == null || m.id() == null || m.title() == null || m.title().size() != 2 || hasNull(m.title()) || m.slots() == null
+				|| m.routes() == null || m.progress() == null || m.buttons() == null
+				|| (m.player_inventory() != null && (m.player_inventory().size() != 2 || hasNull(m.player_inventory())))) {
+				problems.add("a mod screen is incomplete");
+				continue;
+			}
+			Identifier id = Identifier.tryParse(m.id());
+			if (id == null || id.getNamespace().equals(Identifier.DEFAULT_NAMESPACE)) {
+				problems.add(m.id() + ": not a mod's own name");
+				continue;
+			}
+			String which = "screen " + m.id();
+			if (!ids.add(m.id())) {
+				problems.add(which + ": listed twice");
+			}
+			if (m.width() < 1 || m.height() < 1 || m.width() > MAX_MENU_SIZE || m.height() > MAX_MENU_SIZE) {
+				problems.add(which + ": its size is not 1 to " + MAX_MENU_SIZE);
+				continue;
+			}
+			if (m.slots().size() + m.progress().size() + m.buttons().size() > MAX_MENU_PARTS || m.buttons().size() > MAX_BUTTONS) {
+				problems.add(which + ": too many parts");
+				continue;
+			}
+			if (m.background() != null && Identifier.tryParse(m.background()) == null) {
+				problems.add(which + ": its background isn't a texture name");
+			}
+			Set<String> names = new HashSet<>();
+			Set<String> slotNames = new HashSet<>();
+			for (MenuSlot s : m.slots()) {
+				if (s == null || s.name() == null || s.accepts() == null || !names.add(s.name()) || s.name().equals(PLAYER)) {
+					problems.add(which + ": a slot is incomplete or its name is used twice");
+					continue;
+				}
+				slotNames.add(s.name());
+				if (!inside(m, s.x() - 1, s.y() - 1, 18, 18)) {
+					problems.add(which + ": slot " + s.name() + " is outside the screen");
+				}
+				switch (s.accepts()) {
+					case "any", "nothing" -> {}
+					case "item" -> {
+						Identifier item = s.accepts_id() == null ? null : Identifier.tryParse(s.accepts_id());
+						if (item == null || !(items.contains(s.accepts_id())
+							|| isVanilla(item) && BuiltInRegistries.ITEM.containsKey(item))) {
+							problems.add(which + ": slot " + s.name() + " accepts " + s.accepts_id() + ", which isn't an item");
+						}
+					}
+					case "tag" -> {
+						if (s.accepts_id() == null || Identifier.tryParse(s.accepts_id()) == null) {
+							problems.add(which + ": slot " + s.name() + " accepts a tag that isn't a name");
+						}
+					}
+					default -> problems.add(which + ": slot " + s.name() + " accepts \"" + s.accepts() + "\", which this Weld Client doesn't know");
+				}
+			}
+			if (m.player_inventory() != null && !inside(m, m.player_inventory().get(0) - 1, m.player_inventory().get(1) - 1, 162, 76)) {
+				problems.add(which + ": the player's inventory is outside the screen");
+			}
+			for (Progress p : m.progress()) {
+				if (p == null || p.name() == null || p.sprite() == null || p.towards() == null || !names.add(p.name())) {
+					problems.add(which + ": a progress bar is incomplete or its name is used twice");
+					continue;
+				}
+				if (!inside(m, p.x(), p.y(), p.width(), p.height()) || p.width() < 1 || p.height() < 1) {
+					problems.add(which + ": progress " + p.name() + " is outside the screen");
+				}
+				if (Identifier.tryParse(p.sprite()) == null || p.max() < 1 || p.max() > Short.MAX_VALUE
+					|| !List.of("right", "left", "up", "down").contains(p.towards())) {
+					problems.add(which + ": progress " + p.name() + " has a bad sprite, max or direction");
+				}
+			}
+			for (Button b : m.buttons()) {
+				if (b == null || b.name() == null || !names.add(b.name())) {
+					problems.add(which + ": a button is incomplete or its name is used twice");
+					continue;
+				}
+				if (!inside(m, b.x(), b.y(), b.width(), b.height()) || b.width() < 1 || b.height() < 1) {
+					problems.add(which + ": button " + b.name() + " is outside the screen");
+				}
+				if (b.label() != null && b.label().length() > MAX_LABEL) {
+					problems.add(which + ": button " + b.name() + "'s label is longer than " + MAX_LABEL);
+				}
+			}
+			Set<String> sources = new HashSet<>();
+			for (Route r : m.routes()) {
+				if (r == null || r.from() == null || r.to() == null || hasNull(r.to()) || r.to().isEmpty()
+					|| !List.of("forward", "backward").contains(r.fill())) {
+					problems.add(which + ": a shift-click route is incomplete");
+					continue;
+				}
+				boolean playerOk = m.player_inventory() != null;
+				for (String part : concat(r.from(), r.to())) {
+					if (!(slotNames.contains(part) || part.equals(PLAYER) && playerOk)) {
+						problems.add(which + ": shift-click: " + part + " is not a slot");
+					}
+				}
+				if (r.to().contains(r.from())) {
+					problems.add(which + ": shift-click: " + r.from() + " goes to itself");
+				}
+				if (!sources.add(r.from())) {
+					problems.add(which + ": shift-click: two routes from " + r.from());
+				}
+			}
+			if (m.fallback() && m.player_inventory() == null) {
+				problems.add(which + ": a hotbar fallback without an inventory");
+			}
+		}
+		return problems;
+	}
+
+	private static boolean hasNull(List<?> list) {
+		return list.stream().anyMatch(java.util.Objects::isNull);
+	}
+
+	private static boolean inside(Menu m, int x, int y, int w, int h) {
+		return x >= 0 && y >= 0 && x + w <= m.width() && y + h <= m.height();
+	}
+
+	private static List<String> concat(String first, List<String> rest) {
+		List<String> all = new ArrayList<>(rest);
+		all.add(first);
+		return all;
 	}
 
 	/** An item's components (format 3): only those Weld Client takes, each a value it can read later. */

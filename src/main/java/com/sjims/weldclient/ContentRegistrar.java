@@ -11,10 +11,13 @@ import net.fabricmc.fabric.api.creativetab.v1.FabricCreativeModeTab;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.client.gui.screens.MenuScreens;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.valueproviders.ConstantInt;
+import net.minecraft.world.flag.FeatureFlags;
+import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.Item;
@@ -43,9 +46,10 @@ final class ContentRegistrar {
 		RedstoneLampBlock.class, RedstoneLampBlock::new);
 
 	/** Vanilla's counts in this game, measured before anything is registered. */
-	record Counts(int blocks, int states, int items) {
+	record Counts(int blocks, int states, int items, int menus) {
 		static Counts now() {
-			return new Counts(BuiltInRegistries.BLOCK.size(), Block.BLOCK_STATE_REGISTRY.size(), BuiltInRegistries.ITEM.size());
+			return new Counts(BuiltInRegistries.BLOCK.size(), Block.BLOCK_STATE_REGISTRY.size(), BuiltInRegistries.ITEM.size(),
+				BuiltInRegistries.MENU.size());
 		}
 	}
 
@@ -62,6 +66,11 @@ final class ContentRegistrar {
 			problems.add(others.isEmpty()
 				? "the server's vanilla content differs from this game's, so the ids wouldn't match"
 				: "another mod added blocks or items first (" + String.join(", ", others) + "), so the ids wouldn't match");
+		}
+		// Format 5: mod screens' menu types follow vanilla's, by number (bug M1).
+		if (content.menus() != null && !content.menus().isEmpty() && vanilla.menus() != content.vanilla_menu_types()) {
+			problems.add("the server counts " + content.vanilla_menu_types() + " vanilla screens, this game " + vanilla.menus()
+				+ " (another mod added screens first?), so mod screens would open the wrong menu");
 		}
 		for (ContentList.Entry e : content.blocks()) {
 			Block source = BuiltInRegistries.BLOCK.getValue(Identifier.parse(e.copy_of()));
@@ -135,6 +144,20 @@ final class ContentRegistrar {
 				Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB, ResourceKey.create(Registries.CREATIVE_MODE_TAB, t.key()), tab);
 			}
 		}
+		// Format 5: a menu type per mod screen, in the server's order, each drawn by WeldScreen.
+		if (content.menus() != null) {
+			for (ContentList.Menu m : content.menus()) {
+				registerMenu(m);
+			}
+		}
+	}
+
+	private static void registerMenu(ContentList.Menu layout) {
+		@SuppressWarnings("unchecked")
+		MenuType<WeldMenu>[] type = new MenuType[1];
+		type[0] = new MenuType<>((id, inventory) -> new WeldMenu(type[0], id, inventory, layout), FeatureFlags.VANILLA_SET);
+		Registry.register(BuiltInRegistries.MENU, layout.identifier(), type[0]);
+		MenuScreens.register(type[0], WeldScreen::new);
 	}
 
 	/** The copy's components, when the copy is an item (a block's copy may be a block without one). */
@@ -189,6 +212,16 @@ final class ContentRegistrar {
 				return e.id() + " has item id " + actual + ", the server's is " + item;
 			}
 			item++;
+		}
+		if (content.menus() != null) {
+			int menu = content.vanilla_menu_types();
+			for (ContentList.Menu m : content.menus()) {
+				int actual = BuiltInRegistries.MENU.getId(BuiltInRegistries.MENU.getValue(m.identifier()));
+				if (actual != menu) {
+					return m.id() + " has menu id " + actual + ", the server's is " + menu;
+				}
+				menu++;
+			}
 		}
 		return null;
 	}

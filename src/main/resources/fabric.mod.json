@@ -22,6 +22,7 @@
 		"fabric-registry-sync-v0": "*",
 		"fabric-creative-tab-api-v1": "*"
 	},
+	"accessWidener": "weld_client.classtweaker",
 	"mixins": [
 		"weld_client.mixins.json"
 	],

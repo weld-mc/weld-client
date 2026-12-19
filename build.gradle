@@ -20,6 +20,11 @@ test {
 	useJUnitPlatform()
 }
 
+// Mod screens need two private parts of vanilla: MenuType's constructor and MenuScreens.register.
+loom {
+	accessWidenerPath = file("src/main/resources/weld_client.classtweaker")
+}
+
 processResources {
 	def version = project.version
 	inputs.property "version", version
