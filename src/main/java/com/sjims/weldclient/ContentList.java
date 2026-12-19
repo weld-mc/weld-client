@@ -9,6 +9,7 @@ import java.util.function.Predicate;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonParseException;
+import com.google.gson.annotations.SerializedName;
 
 import net.minecraft.SharedConstants;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -22,7 +23,7 @@ import net.minecraft.world.level.block.state.properties.Property;
  */
 public record ContentList(
 	int bundle_format, String minecraft, int vanilla_blocks, int vanilla_states, int vanilla_items, List<Entry> entries,
-	List<Tab> tabs, int vanilla_menu_types, List<Menu> menus) {
+	List<Tab> tabs, int vanilla_menu_types, List<Menu> menus, List<Hud> hud, List<Key> keys) {
 
 	/**
 	 * The bundle formats this Weld Client reads: every one from {@code MIN_BUNDLE_FORMAT} to
@@ -32,7 +33,7 @@ public record ContentList(
 	 * can send (docs/design/phase2.md, "Bundle formats").
 	 */
 	public static final int MIN_BUNDLE_FORMAT = 1;
-	public static final int BUNDLE_FORMAT = 5;
+	public static final int BUNDLE_FORMAT = 6;
 	/** A tab's name longer than this is refused: a cap against a hostile list. */
 	static final int MAX_TAB_NAME = 64;
 	/** More entries than any real server needs: a cap against a hostile list. */
@@ -97,6 +98,27 @@ public record ContentList(
 
 	/** A button; a press is sent by its place in the list. */
 	public record Button(String name, int x, int y, int width, int height, String label) {}
+
+	/**
+	 * A HUD element (format 6): a bar or an icon drawn from a GUI sprite, or a line of text, placed from an
+	 * anchor. The server's {@code weld:hud} payloads number them in this order.
+	 */
+	public record Hud(String id, String kind, String sprite, Integer max_chars, String anchor, int x, int y) {}
+
+	/**
+	 * A key (format 6), in the Controls screen under its mod's category. The server's {@code weld:key}
+	 * payloads number them in this order.
+	 *
+	 * @param defaultKey vanilla's name for its default key ({@code key.keyboard.k})
+	 * @param category   its mod's display name
+	 */
+	public record Key(String id, String name, @SerializedName("default") String defaultKey, String category) {}
+
+	/** The nine anchors a HUD element is placed from. */
+	static final Set<String> ANCHORS = Set.of("top_left", "top_center", "top_right", "center_left", "center",
+		"center_right", "bottom_left", "bottom_center", "bottom_right");
+	/** Caps against a hostile list, as the server's (hud.rs, keys.rs). */
+	static final int MAX_HUD = 256, MAX_TEXT = 256, MAX_OFFSET = 4096, MAX_KEYS = 256, MAX_KEY_NAME = 64;
 
 	/** "player": the whole inventory, in routes. */
 	static final String PLAYER = "player";
@@ -226,6 +248,12 @@ public record ContentList(
 		if (menus != null) {
 			problems.addAll(menuProblems(bundle_format, menus, items));
 		}
+		if (hud != null) {
+			problems.addAll(hudProblems(bundle_format, hud));
+		}
+		if (keys != null) {
+			problems.addAll(keyProblems(bundle_format, keys, Keys::knownKey));
+		}
 		if (tabs != null) {
 			problems.addAll(tabProblems(bundle_format, tabs, items, id -> {
 				Identifier i = Identifier.tryParse(id);
@@ -272,6 +300,91 @@ public record ContentList(
 			}
 			if (!items.contains(t.icon()) && !vanillaItem.test(t.icon())) {
 				problems.add(which + ": its icon " + t.icon() + " isn't an item");
+			}
+		}
+		return problems;
+	}
+
+	/** HUD elements (format 6, bugs H3, H4): each a known kind with what it needs, placed within the caps. */
+	static List<String> hudProblems(int format, List<Hud> huds) {
+		List<String> problems = new ArrayList<>();
+		if (format < 6) {
+			problems.add("HUD elements in a format " + format + " bundle");
+			return problems;
+		}
+		if (huds.size() > MAX_HUD) {
+			problems.add("it has " + huds.size() + " HUD elements, more than " + MAX_HUD);
+			return problems;
+		}
+		Set<String> ids = new HashSet<>();
+		for (Hud h : huds) {
+			if (h == null || h.id() == null || h.kind() == null || h.anchor() == null) {
+				problems.add("a HUD element is incomplete");
+				continue;
+			}
+			String which = "HUD element " + h.id();
+			Identifier id = Identifier.tryParse(h.id());
+			if (id == null || id.getNamespace().equals(Identifier.DEFAULT_NAMESPACE)) {
+				problems.add(h.id() + ": not a mod's own name");
+				continue;
+			}
+			if (!ids.add(h.id())) {
+				problems.add(which + ": listed twice");
+			}
+			if (!ANCHORS.contains(h.anchor())) {
+				problems.add(which + ": anchor \"" + h.anchor() + "\" isn't one this Weld Client knows");
+			}
+			if (Math.abs(h.x()) > MAX_OFFSET || Math.abs(h.y()) > MAX_OFFSET) {
+				problems.add(which + ": placed more than " + MAX_OFFSET + " pixels from its anchor");
+			}
+			switch (h.kind()) {
+				case "bar", "icon" -> {
+					if (h.sprite() == null || Identifier.tryParse(h.sprite()) == null) {
+						problems.add(which + ": its sprite isn't a sprite name");
+					}
+				}
+				case "text" -> {
+					if (h.max_chars() == null || h.max_chars() < 1 || h.max_chars() > MAX_TEXT) {
+						problems.add(which + ": its length is not 1 to " + MAX_TEXT);
+					}
+				}
+				default -> problems.add(which + ": kind \"" + h.kind() + "\" isn't one this Weld Client knows");
+			}
+		}
+		return problems;
+	}
+
+	/** Keys (format 6, bug K5): named, in a named category, each default a key vanilla knows. */
+	static List<String> keyProblems(int format, List<Key> keys, Predicate<String> knownKey) {
+		List<String> problems = new ArrayList<>();
+		if (format < 6) {
+			problems.add("keys in a format " + format + " bundle");
+			return problems;
+		}
+		if (keys.size() > MAX_KEYS) {
+			problems.add("it has " + keys.size() + " keys, more than " + MAX_KEYS);
+			return problems;
+		}
+		Set<String> ids = new HashSet<>();
+		for (Key k : keys) {
+			if (k == null || k.id() == null || k.name() == null || k.defaultKey() == null || k.category() == null) {
+				problems.add("a key is incomplete");
+				continue;
+			}
+			Identifier id = Identifier.tryParse(k.id());
+			if (id == null || id.getNamespace().equals(Identifier.DEFAULT_NAMESPACE)) {
+				problems.add(k.id() + ": not a mod's own name");
+				continue;
+			}
+			String which = "key " + k.id();
+			if (!ids.add(k.id())) {
+				problems.add(which + ": listed twice");
+			}
+			if (k.name().isBlank() || k.name().length() > MAX_KEY_NAME || k.category().isBlank() || k.category().length() > MAX_KEY_NAME) {
+				problems.add(which + ": its name or category is empty or longer than " + MAX_KEY_NAME);
+			}
+			if (!knownKey.test(k.defaultKey())) {
+				problems.add(which + ": its default " + k.defaultKey() + " isn't a key this game knows");
 			}
 		}
 		return problems;

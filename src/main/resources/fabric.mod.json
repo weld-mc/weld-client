@@ -20,7 +20,10 @@
 		"java": ">=25",
 		"fabric-networking-api-v1": "*",
 		"fabric-registry-sync-v0": "*",
-		"fabric-creative-tab-api-v1": "*"
+		"fabric-creative-tab-api-v1": "*",
+		"fabric-rendering-v1": "*",
+		"fabric-key-mapping-api-v1": "*",
+		"fabric-lifecycle-events-v1": "*"
 	},
 	"accessWidener": "weld_client.classtweaker",
 	"mixins": [

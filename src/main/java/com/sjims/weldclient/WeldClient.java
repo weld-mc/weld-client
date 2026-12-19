@@ -57,6 +57,8 @@ public final class WeldClient implements ModInitializer {
 	public void onInitialize() {
 		vanilla = ContentRegistrar.Counts.now();
 		Handshake.register();
+		HudOverlay.registerPayload();
+		Keys.registerPayload();
 		try {
 			store = new BundleStore(FabricLoader.getInstance().getConfigDir().resolve("weld-client"));
 			String hash = store.chooseAtStartup();
@@ -83,6 +85,8 @@ public final class WeldClient implements ModInitializer {
 				LOG.error("Registering bundle {} failed partway", hash, e);
 				throw e;
 			}
+			HudOverlay.register(content);
+			Keys.register(content, FabricLoader.getInstance().getConfigDir().resolve("weld-client"));
 			started = new Started(hash, store.path(hash), content);
 			LOG.info("Registered {} block(s) and {} item(s) from bundle {}", content.blocks().size(), content.items().size(), hash);
 		} catch (IOException e) {
@@ -91,12 +95,18 @@ public final class WeldClient implements ModInitializer {
 		}
 	}
 
+	/** Called after the options are saved: the mods' key bindings are kept too ({@link Keys}). */
+	public static void onOptionsSaved() {
+		Keys.onOptionsSaved();
+	}
+
 	/** Called once the game has loaded (the first resource reload succeeded): the start was clean. */
 	public static void onGameLoaded() {
 		Started s = started;
 		if (s == null) {
 			return;
 		}
+		Keys.onGameLoaded(net.minecraft.client.Minecraft.getInstance());
 		String wrongId = ContentRegistrar.idProblem(s.content());
 		if (wrongId != null) {
 			problem = "another mod shifted the ids (" + wrongId + ")";

@@ -58,11 +58,11 @@ final class Handshake {
 
 	private Handshake() {}
 
-	private static CustomPacketPayload.Type<Raw> type(String name) {
+	static CustomPacketPayload.Type<Raw> type(String name) {
 		return new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath("weld", name));
 	}
 
-	private static StreamCodec<FriendlyByteBuf, Raw> codec(CustomPacketPayload.Type<Raw> type) {
+	static StreamCodec<FriendlyByteBuf, Raw> codec(CustomPacketPayload.Type<Raw> type) {
 		return StreamCodec.of(
 			(buf, raw) -> buf.writeBytes(raw.bytes()),
 			buf -> {
