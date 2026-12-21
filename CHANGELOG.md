@@ -2,6 +2,13 @@
 
 Weld Client's versions. Each step of Weld that changes Weld Client bumps the patch version and gets a `vX.Y.Z` tag.
 
+## 0.1.7
+
+- Bundle format 8: a modded block with a right-click hook (`on_used`) takes the click, as a crafting table does,
+  so right-clicking it with a block in hand no longer plays that block's place sound while nothing is placed.
+- Shift-clicking a mod screen's slot into the player's inventory treats all 36 slots as one range, as vanilla's
+  chest and furnace: a backward route (the Ruby Polisher's output) fills the hotbar first, from the right.
+
 ## 0.1.6
 
 - Bundle format 7: mods' client code (Weld step 8f), WebAssembly run in the game by Chicory 1.7.5 (bundled),

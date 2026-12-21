@@ -80,12 +80,12 @@ class MenusTest {
 		return out.toString();
 	}
 
-	/** Bug M6: the same ranges as the server's menus.rs builds (screen slots 0 and 1, inventory 2..29, hotbar 29..38). */
+	/** Bug M6: the same ranges as the server's menus.rs builds (screen slots 0 and 1, inventory 2..29, hotbar 29..38; "player" as a target is 2..38, as vanilla). */
 	@Test
 	void shiftClicksFollowTheServersRoutes() {
-		assertEquals("2..29 -> 0..1 29..38; 29..38 -> 0..1 2..29; 1..2 -> 2..29 29..38 backward; ",
+		assertEquals("2..29 -> 0..1 29..38; 29..38 -> 0..1 2..29; 1..2 -> 2..38 backward; ",
 			ranges(ShiftClicks.of(polisher(ROUTES, true))), "with the fallback, each half goes to the input, then the other half");
-		assertEquals("2..38 -> 0..1; 1..2 -> 2..29 29..38 backward; ", ranges(ShiftClicks.of(polisher(ROUTES, false))));
+		assertEquals("2..38 -> 0..1; 1..2 -> 2..38 backward; ", ranges(ShiftClicks.of(polisher(ROUTES, false))));
 		assertEquals("2..29 -> 29..38; 29..38 -> 2..29; ", ranges(ShiftClicks.of(polisher(List.of(), true))), "vanilla's fallback alone");
 	}
 }

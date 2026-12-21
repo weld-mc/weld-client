@@ -110,6 +110,10 @@ final class ContentRegistrar {
 						properties.lightLevel(state -> Settings.light(light, name -> valueName(state, name)));
 					}
 					Block block = BLOCK_CLASSES.get(source.getClass()).apply(properties);
+					// Format 8: a block with a mod's right-click hook takes the click (UsedBlocks).
+					if (own != null && own.used()) {
+						UsedBlocks.add(block);
+					}
 					// Fabric's registry module numbers the new block's states after the ones before it.
 					Registry.register(BuiltInRegistries.BLOCK, key, block);
 				}

@@ -13,7 +13,8 @@ final class ShiftClicks {
 	/**
 	 * The layout's shift-click routes as slot ranges, as the server makes them: a slot by its place; "player"
 	 * as a source is the inventory and the hotbar (each with its own route under the fallback, which adds the
-	 * other half after the route's targets), as a target the inventory then the hotbar.
+	 * other half after the route's targets), as a target its 36 slots as one range, as vanilla's chest and
+	 * furnace (backward: the hotbar first, from the right).
 	 */
 	static List<Moves> of(ContentList.Menu layout) {
 		int n = layout.slots().size();
@@ -25,8 +26,7 @@ final class ShiftClicks {
 			List<int[]> targets = new ArrayList<>();
 			for (String t : r.to()) {
 				if (t.equals(ContentList.PLAYER)) {
-					targets.add(main);
-					targets.add(hotbar);
+					targets.add(new int[] {n, n + 36});
 				} else {
 					int i = slot(layout, t);
 					targets.add(new int[] {i, i + 1});

@@ -58,6 +58,17 @@ class SettingsTest {
 		assertEquals("EA==", list.entries().get(1).components().get("minecraft:max_stack_size"));
 		assertNull(list.entries().get(1).components().get("minecraft:damage"));
 		assertEquals(true, list.entries().get(1).components().containsKey("minecraft:damage"));
+		assertEquals(false, list.entries().get(0).block().used(), "before format 8: absent, so false");
+	}
+
+	@Test
+	void contentListReadsFormat8Used() {
+		ContentList list = ContentList.parse("""
+			{ "bundle_format": 8, "minecraft": "26.3", "vanilla_blocks": 1, "vanilla_states": 1, "vanilla_items": 1, "entries": [
+			  { "kind": "block", "id": "t:station", "copy_of": "minecraft:stone", "looks_like": "minecraft:smithing_table", "name": "Station",
+			    "block": { "destroy_time": 1, "explosion_resistance": 6, "friction": 0.6, "requires_tool": true, "used": true } }
+			] }""");
+		assertEquals(true, list.entries().get(0).block().used());
 	}
 
 	/** Weld and Weld Client take the same components (bug A4): checked against Weld's source, when it's beside this repo. */
