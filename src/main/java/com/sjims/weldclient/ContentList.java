@@ -147,8 +147,59 @@ public record ContentList(
 	/** What a mob starts with (format 17). */
 	public record MobAttribute(String id, double value) {}
 
-	/** A mod's mob (format 17), by number after vanilla's entity types: {@code kind} "creature" or "monster", sizes in blocks. */
-	public record MobKind(String id, String kind, float width, float height, float eyes, boolean fire_immune, List<MobAttribute> attributes) {
+	/** One box of a part, in pixels from the part's pivot; {@code uv}: its place in the picture, unfolded as the game does. */
+	public record MobBox(float[] from, float[] size, float[] uv, float inflate, boolean mirror) {
+		boolean usable() {
+			return numbers(from, 3) && numbers(size, 3) && size[0] >= 0 && size[1] >= 0 && size[2] >= 0 && numbers(uv, 2)
+				&& Math.abs(inflate) <= MAX_PIXELS;
+		}
+	}
+
+	/** One part: {@code at} from its parent's pivot (none: the model's), {@code turned} in radians. */
+	public record MobPart(String name, String parent, float[] at, float[] turned, List<MobBox> boxes) {
+		boolean usable() {
+			return name != null && !name.isEmpty() && name.length() <= 80 && numbers(at, 3) && numbers(turned, 3) && boxes != null
+				&& boxes.stream().allMatch(b -> b != null && b.usable());
+		}
+	}
+
+	/** How a mob looks: its picture's size, and its parts, each after its parent. */
+	public record MobModel(int texture_width, int texture_height, List<MobPart> parts) {
+		boolean usable() {
+			if (texture_width < 1 || texture_width > MAX_PIXELS || texture_height < 1 || texture_height > MAX_PIXELS
+				|| parts == null || parts.isEmpty() || parts.size() > MAX_PARTS) {
+				return false;
+			}
+			Set<String> names = new HashSet<>();
+			int boxes = 0;
+			for (MobPart p : parts) {
+				if (p == null || !p.usable() || (p.parent() != null && !names.contains(p.parent())) || !names.add(p.name())) {
+					return false;
+				}
+				boxes += p.boxes().size();
+			}
+			return boxes <= MAX_BOXES;
+		}
+	}
+
+	private static boolean numbers(float[] list, int count) {
+		if (list == null || list.length != count) {
+			return false;
+		}
+		for (float n : list) {
+			if (!(Math.abs(n) <= MAX_PIXELS)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * A mod's mob (format 17), by number after vanilla's entity types: {@code kind} "creature" or "monster", sizes in blocks.
+	 * Without a {@code model} it's a box of its size.
+	 */
+	public record MobKind(String id, String kind, float width, float height, float eyes, boolean fire_immune, List<MobAttribute> attributes,
+		MobModel model) {
 		Identifier identifier() {
 			return Identifier.parse(id);
 		}
@@ -156,7 +207,7 @@ public record ContentList(
 		boolean usable(Predicate<String> knownAttribute) {
 			Set<Identifier> names = new HashSet<>();
 			return MOB_KINDS.contains(kind) && size(width) && size(height) && eyes >= 0 && eyes <= MAX_MOB_SIZE
-				&& attributes != null && attributes.size() <= MAX_ATTRIBUTES
+				&& (model == null || model.usable()) && attributes != null && attributes.size() <= MAX_ATTRIBUTES
 				&& attributes.stream().allMatch(a -> a != null && a.id() != null && knownAttribute.test(a.id()) && Double.isFinite(a.value())
 					&& names.add(Identifier.parse(a.id())));
 		}
@@ -168,7 +219,7 @@ public record ContentList(
 
 	static final List<String> MOB_KINDS = List.of("creature", "monster");
 	/** Caps against a hostile list, as the server's (mobs.rs). */
-	static final int MAX_MOBS = 4096, MAX_MOB_SIZE = 32;
+	static final int MAX_MOBS = 4096, MAX_MOB_SIZE = 32, MAX_PARTS = 512, MAX_BOXES = 2048, MAX_PIXELS = 4096;
 
 	/** The most effects and potions, and what one of them changes or gives. */
 	static final int MAX_EFFECTS = 4096;
@@ -587,7 +638,7 @@ public record ContentList(
 			} else if (!names.add(m.id())) {
 				problems.add("mob " + m.id() + ": listed twice");
 			} else if (!m.usable(name -> own.contains(name) || vanillaAttribute.test(name))) {
-				problems.add("mob " + m.id() + ": a kind, size or attribute this game can't use");
+				problems.add("mob " + m.id() + ": a kind, size, attribute or model this game can't use");
 			}
 		}
 		return problems;

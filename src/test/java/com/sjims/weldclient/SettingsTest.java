@@ -234,6 +234,28 @@ class SettingsTest {
 	}
 
 	@Test
+	void aMobsModelIsBuiltFromItsParts() {
+		String box = "{ \"from\": [-4, -4, -8], \"size\": [8, 8, 8], \"uv\": [0, 0], \"inflate\": 0.5, \"mirror\": true }";
+		String part = "{ \"name\": \"%s\", %s \"at\": [0, 12, -6], \"turned\": [1.5, 0, 0], \"boxes\": [" + box + "] }";
+		String list = """
+			{ "bundle_format": 17, "minecraft": "26.3", "entries": [], "mobs": [{ "id": "t:golem", "kind": "creature", "width": 1, "height": 1,
+			  "eyes": 1, "attributes": [], "model": { "texture_width": 64, "texture_height": 32, "parts": [%s] } }] }""";
+		String body = part.formatted("body", "");
+		String head = part.formatted("head", "\"parent\": \"body\",");
+		ContentList good = ContentList.parse(list.formatted(body + "," + head));
+		assertEquals(List.of(), good.mobProblems(name -> false));
+		var root = WeldMobRenderer.parts(good.mobs().getFirst().model());
+		assertEquals(12, root.getChild("body").getChild("head").y);
+		assertEquals(1.5F, root.getChild("body").getChild("head").getInitialPose().xRot());
+		assertEquals(3, root.getAllParts().size());
+
+		// A parent after its child, a name twice, two numbers for three, a box without a size, no parts.
+		for (String wrong : List.of(head + "," + body, body + "," + body, body.replace("0, 12, -6", "0, 12"), body.replace("\"size\": [8, 8, 8],", ""), "")) {
+			assertEquals(1, ContentList.parse(list.formatted(wrong)).mobProblems(name -> false).size(), wrong);
+		}
+	}
+
+	@Test
 	void contentListReadsFormat9Immovable() {
 		ContentList list = ContentList.parse("""
 			{ "bundle_format": 9, "minecraft": "26.3", "vanilla_blocks": 1, "vanilla_states": 1, "vanilla_items": 1, "entries": [
