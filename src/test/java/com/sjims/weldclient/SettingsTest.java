@@ -245,9 +245,27 @@ class SettingsTest {
 		ContentList good = ContentList.parse(list.formatted(body + "," + head));
 		assertEquals(List.of(), good.mobProblems(name -> false));
 		var root = WeldMobRenderer.parts(good.mobs().getFirst().model());
-		assertEquals(12, root.getChild("body").getChild("head").y);
-		assertEquals(1.5F, root.getChild("body").getChild("head").getInitialPose().xRot());
+		assertEquals(12, root.getChild("weld/body").getChild("weld/head").y);
+		assertEquals(1.5F, root.getChild("weld/body").getChild("weld/head").getInitialPose().xRot());
 		assertEquals(3, root.getAllParts().size());
+
+		String walk = """
+			{ "name": "walk", "seconds": 1, "loops": true, "moves": [{ "part": "%s", "channel": "rotation",
+			  "keys": [{ "at": 0, "to": [30, 0, 0] }, { "at": 0.5, "to": [-30, 0, 0], "then": [0, 0, 5], "smooth": true }] }] }""";
+		String moving = list.formatted(body + "," + head).replace("\"attributes\": [],", "\"attributes\": [], \"animations\": [" + walk + "],");
+		ContentList moves = ContentList.parse(moving.formatted("head"));
+		assertEquals(List.of(), moves.mobProblems(name -> false));
+		ContentList.MobKind golem = moves.mobs().getFirst();
+		var model = new WeldMobRenderer.Model(WeldMobRenderer.parts(golem.model()), golem.animations());
+		var state = new WeldMobRenderer.State();
+		state.xRot = 90;
+		model.setupAnim(state);
+		assertEquals(1.5F + (float) (Math.PI / 2), model.root().getChild("weld/body").getChild("weld/head").xRot, 1e-4F);
+		// Of a part that isn't there, a moment before the one before it, and without a model.
+		for (String wrong : List.of(moving.formatted("tail"), moving.formatted("head").replace("\"at\": 0,", "\"at\": 0.7,"),
+			moving.formatted("head").replace("\"model\"", "\"modle\""))) {
+			assertEquals(1, ContentList.parse(wrong).mobProblems(name -> false).size(), wrong);
+		}
 
 		// A parent after its child, a name twice, two numbers for three, a box without a size, no parts.
 		for (String wrong : List.of(head + "," + body, body + "," + body, body.replace("0, 12, -6", "0, 12"), body.replace("\"size\": [8, 8, 8],", ""), "")) {

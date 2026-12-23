@@ -194,12 +194,50 @@ public record ContentList(
 		return true;
 	}
 
+	/** A moment of a {@link MobMove}: its value coming there, and going from there if that's another; {@code smooth}: a curve to it. */
+	public record MobKey(float at, float[] to, float[] then, boolean smooth) {
+		boolean usable() {
+			return at >= 0 && at <= MAX_SECONDS && numbers(to, 3) && (then == null || numbers(then, 3));
+		}
+	}
+
+	/** What one part does in one way: "rotation" in degrees, "position" in pixels with up as up, or "scale". */
+	public record MobMove(String part, String channel, List<MobKey> keys) {
+		boolean usable(MobModel model) {
+			if (part == null || !CHANNELS.contains(channel) || keys == null || keys.isEmpty() || keys.size() > MAX_KEYFRAMES
+				|| model.parts().stream().noneMatch(p -> p.name().equals(part))) {
+				return false;
+			}
+			float last = 0;
+			for (MobKey k : keys) {
+				if (k == null || !k.usable() || k.at() < last) {
+					return false;
+				}
+				last = k.at();
+			}
+			return true;
+		}
+	}
+
+	/**
+	 * One of a mob's animations. By name: "idle" always, "walk" with its steps, "attack" and "death" when it does; any other one
+	 * when the server says so. {@code holds}: it stays as it ends.
+	 */
+	public record MobAnimation(String name, float seconds, boolean loops, boolean holds, List<MobMove> moves) {
+		boolean usable(MobModel model) {
+			return name != null && name.length() <= 64 && seconds > 0 && seconds <= MAX_SECONDS && moves != null && moves.size() <= MAX_PARTS * 3
+				&& moves.stream().allMatch(m -> m != null && m.usable(model));
+		}
+	}
+
+	static final List<String> CHANNELS = List.of("rotation", "position", "scale");
+
 	/**
 	 * A mod's mob (format 17), by number after vanilla's entity types: {@code kind} "creature" or "monster", sizes in blocks.
 	 * Without a {@code model} it's a box of its size.
 	 */
 	public record MobKind(String id, String kind, float width, float height, float eyes, boolean fire_immune, List<MobAttribute> attributes,
-		MobModel model) {
+		MobModel model, List<MobAnimation> animations) {
 		Identifier identifier() {
 			return Identifier.parse(id);
 		}
@@ -207,9 +245,14 @@ public record ContentList(
 		boolean usable(Predicate<String> knownAttribute) {
 			Set<Identifier> names = new HashSet<>();
 			return MOB_KINDS.contains(kind) && size(width) && size(height) && eyes >= 0 && eyes <= MAX_MOB_SIZE
-				&& (model == null || model.usable()) && attributes != null && attributes.size() <= MAX_ATTRIBUTES
+				&& (model == null || model.usable()) && animationsUsable() && attributes != null && attributes.size() <= MAX_ATTRIBUTES
 				&& attributes.stream().allMatch(a -> a != null && a.id() != null && knownAttribute.test(a.id()) && Double.isFinite(a.value())
 					&& names.add(Identifier.parse(a.id())));
+		}
+
+		/** Messages name them by number, so there's a cap; without a model there's nothing to move. */
+		private boolean animationsUsable() {
+			return animations == null || (model != null && animations.size() <= MAX_ANIMATIONS && animations.stream().allMatch(a -> a != null && a.usable(model)));
 		}
 
 		private static boolean size(float blocks) {
@@ -219,7 +262,7 @@ public record ContentList(
 
 	static final List<String> MOB_KINDS = List.of("creature", "monster");
 	/** Caps against a hostile list, as the server's (mobs.rs). */
-	static final int MAX_MOBS = 4096, MAX_MOB_SIZE = 32, MAX_PARTS = 512, MAX_BOXES = 2048, MAX_PIXELS = 4096;
+	static final int MAX_MOBS = 4096, MAX_MOB_SIZE = 32, MAX_PARTS = 512, MAX_BOXES = 2048, MAX_PIXELS = 4096, MAX_ANIMATIONS = 128, MAX_KEYFRAMES = 8192, MAX_SECONDS = 600;
 
 	/** The most effects and potions, and what one of them changes or gives. */
 	static final int MAX_EFFECTS = 4096;
@@ -638,7 +681,7 @@ public record ContentList(
 			} else if (!names.add(m.id())) {
 				problems.add("mob " + m.id() + ": listed twice");
 			} else if (!m.usable(name -> own.contains(name) || vanillaAttribute.test(name))) {
-				problems.add("mob " + m.id() + ": a kind, size, attribute or model this game can't use");
+				problems.add("mob " + m.id() + ": a kind, size, attribute, model or animation this game can't use");
 			}
 		}
 		return problems;
