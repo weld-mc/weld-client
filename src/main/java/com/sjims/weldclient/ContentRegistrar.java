@@ -12,6 +12,7 @@ import java.util.function.Function;
 import com.sjims.weldclient.mixin.PropertiesAccessor;
 import com.sjims.weldclient.mixin.RangedAttributeAccessor;
 import net.fabricmc.fabric.api.creativetab.v1.FabricCreativeModeTab;
+import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -22,7 +23,13 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.util.valueproviders.ConstantInt;
+import net.minecraft.world.effect.InstantaneousMobEffect;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffectCategory;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.RangedAttribute;
+import net.minecraft.world.item.alchemy.Potion;
 import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.BlockItem;
@@ -55,10 +62,11 @@ final class ContentRegistrar {
 		RedstoneLampBlock.class, RedstoneLampBlock::new);
 
 	/** Vanilla's counts in this game, measured before anything is registered. */
-	record Counts(int blocks, int states, int items, int menus, int blockEntityTypes, int sounds, int particles, int attributes) {
+	record Counts(int blocks, int states, int items, int menus, int blockEntityTypes, int sounds, int particles, int attributes, int effects, int potions) {
 		static Counts now() {
 			return new Counts(BuiltInRegistries.BLOCK.size(), Block.BLOCK_STATE_REGISTRY.size(), BuiltInRegistries.ITEM.size(),
-				BuiltInRegistries.MENU.size(), BuiltInRegistries.BLOCK_ENTITY_TYPE.size(), BuiltInRegistries.SOUND_EVENT.size(), BuiltInRegistries.PARTICLE_TYPE.size(), BuiltInRegistries.ATTRIBUTE.size());
+				BuiltInRegistries.MENU.size(), BuiltInRegistries.BLOCK_ENTITY_TYPE.size(), BuiltInRegistries.SOUND_EVENT.size(), BuiltInRegistries.PARTICLE_TYPE.size(), BuiltInRegistries.ATTRIBUTE.size(),
+				BuiltInRegistries.MOB_EFFECT.size(), BuiltInRegistries.POTION.size());
 		}
 	}
 
@@ -101,6 +109,15 @@ final class ContentRegistrar {
 			problems.add("the server counts " + content.vanilla_attributes() + " vanilla attributes, this game " + vanilla.attributes()
 				+ " (another mod added some first?), so items would show the wrong ones");
 		}
+		// Format 15: and for effects and potions.
+		if (content.effects() != null && vanilla.effects() != content.vanilla_effects()) {
+			problems.add("the server counts " + content.vanilla_effects() + " vanilla effects, this game " + vanilla.effects()
+				+ " (another mod added some first?), so effects would disconnect you");
+		}
+		if (content.potions() != null && vanilla.potions() != content.vanilla_potions()) {
+			problems.add("the server counts " + content.vanilla_potions() + " vanilla potions, this game " + vanilla.potions()
+				+ " (another mod added some first?), so potions would be the wrong ones");
+		}
 		for (ContentList.Entry e : content.blocks()) {
 			Block source = BuiltInRegistries.BLOCK.getValue(Identifier.parse(e.copy_of()));
 			if (!BLOCK_CLASSES.containsKey(source.getClass())) {
@@ -131,6 +148,32 @@ final class ContentRegistrar {
 		return "attribute.name." + id.getNamespace() + "." + id.getPath().replace('/', '.');
 	}
 
+	/** A mod's effect: what it does runs on the server; this game shows it, and its changes in potions' tooltips. */
+	private static MobEffect effect(ContentList.EffectKind e) {
+		MobEffectCategory category = switch (e.kind()) {
+			case "beneficial" -> MobEffectCategory.BENEFICIAL;
+			case "harmful" -> MobEffectCategory.HARMFUL;
+			default -> MobEffectCategory.NEUTRAL;
+		};
+		MobEffect effect = e.instant() ? new InstantaneousMobEffect(category, e.color()) : new ModEffect(category, e.color());
+		for (ContentList.EffectChange c : e.changes()) {
+			AttributeModifier.Operation how = AttributeModifier.Operation.values()[ContentList.HOWS.indexOf(c.how())];
+			effect.addAttributeModifier(holder(BuiltInRegistries.ATTRIBUTE, c.attribute()), Identifier.parse(c.id()), c.amount(), how);
+		}
+		return effect;
+	}
+
+	/** Vanilla's, whose constructor only its own kinds can call. */
+	private static final class ModEffect extends MobEffect {
+		ModEffect(MobEffectCategory category, int color) {
+			super(category, color);
+		}
+	}
+
+	private static <T> Holder<T> holder(Registry<T> registry, String name) {
+		return registry.wrapAsHolder(registry.getValue(Identifier.parse(name)));
+	}
+
 	/** Registers every entry, in order. Call only after {@link #problems} found none. */
 	static void register(ContentList content) {
 		// Format 12: sounds first, as blocks are made with theirs.
@@ -154,6 +197,20 @@ final class ContentRegistrar {
 				RangedAttributeAccessor own = (RangedAttributeAccessor) BuiltInRegistries.ATTRIBUTE.getValue(Identifier.parse(r.id()));
 				own.weld$setMinValue(r.min());
 				own.weld$setMaxValue(r.max());
+			}
+		}
+		// Format 15: after the attributes they change, and before the items that may give them.
+		if (content.effects() != null) {
+			for (ContentList.EffectKind e : content.effects()) {
+				Registry.register(BuiltInRegistries.MOB_EFFECT, e.identifier(), effect(e));
+			}
+		}
+		if (content.potions() != null) {
+			for (ContentList.PotionKind p : content.potions()) {
+				MobEffectInstance[] gives = p.effects().stream()
+					.map(g -> new MobEffectInstance(holder(BuiltInRegistries.MOB_EFFECT, g.effect()), g.ticks(), g.level() - 1))
+					.toArray(MobEffectInstance[]::new);
+				Registry.register(BuiltInRegistries.POTION, p.identifier(), new Potion(p.name(), gives));
 			}
 		}
 		// Blocks whose item holds what was in them: their items come later in the list.
@@ -346,6 +403,26 @@ final class ContentRegistrar {
 					return a.id() + " has attribute id " + actual + ", the server's is " + attribute;
 				}
 				attribute++;
+			}
+		}
+		if (content.effects() != null) {
+			int effect = content.vanilla_effects();
+			for (ContentList.EffectKind e : content.effects()) {
+				int actual = BuiltInRegistries.MOB_EFFECT.getId(BuiltInRegistries.MOB_EFFECT.getValue(e.identifier()));
+				if (actual != effect) {
+					return e.id() + " has effect id " + actual + ", the server's is " + effect;
+				}
+				effect++;
+			}
+		}
+		if (content.potions() != null) {
+			int potion = content.vanilla_potions();
+			for (ContentList.PotionKind p : content.potions()) {
+				int actual = BuiltInRegistries.POTION.getId(BuiltInRegistries.POTION.getValue(p.identifier()));
+				if (actual != potion) {
+					return p.id() + " has potion id " + actual + ", the server's is " + potion;
+				}
+				potion++;
 			}
 		}
 		if (content.menus() != null) {

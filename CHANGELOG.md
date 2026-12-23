@@ -2,6 +2,10 @@
 
 Weld Client's versions. Each step of Weld that changes Weld Client bumps the patch version and gets a `vX.Y.Z` tag.
 
+## 0.1.13
+
+- Bundle format 15: the server's mods can add effects, with their picture and colour, and potions of them.
+
 ## 0.1.12
 
 - Bundle format 14: the server's mods can add attributes, which items' tooltips name, and widen the range of vanilla's

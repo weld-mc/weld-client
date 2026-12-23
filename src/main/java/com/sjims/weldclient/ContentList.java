@@ -28,7 +28,8 @@ public record ContentList(
 	List<Tab> tabs, int vanilla_menu_types, List<Menu> menus, List<Hud> hud, List<Key> keys, List<Code> code,
 	int vanilla_block_entity_types, int vanilla_sound_events, List<Sound> sounds,
 	int vanilla_particle_types, List<ParticleKind> particles,
-	int vanilla_attributes, List<AttributeKind> attributes, List<AttributeRange> attribute_ranges) {
+	int vanilla_attributes, List<AttributeKind> attributes, List<AttributeRange> attribute_ranges,
+	int vanilla_effects, List<EffectKind> effects, int vanilla_potions, List<PotionKind> potions) {
 
 	/**
 	 * The bundle formats this Weld Client reads: every one from {@code MIN_BUNDLE_FORMAT} to
@@ -38,7 +39,7 @@ public record ContentList(
 	 * can send (docs/design/phase2.md, "Bundle formats").
 	 */
 	public static final int MIN_BUNDLE_FORMAT = 1;
-	public static final int BUNDLE_FORMAT = 14;
+	public static final int BUNDLE_FORMAT = 15;
 	/** A tab's name longer than this is refused: a cap against a hostile list. */
 	static final int MAX_TAB_NAME = 64;
 	/** More entries than any real server needs: a cap against a hostile list. */
@@ -103,6 +104,48 @@ public record ContentList(
 			return Double.isFinite(min) && Double.isFinite(max) && min <= max;
 		}
 	}
+
+	/** How an effect changes an attribute (format 15): {@code amount} for each level, {@code how} as vanilla writes it. */
+	public record EffectChange(String attribute, String id, String how, double amount) {
+		boolean usable(Predicate<String> knownAttribute) {
+			return attribute != null && knownAttribute.test(attribute) && id != null && Identifier.tryParse(id) != null
+				&& HOWS.contains(how) && Double.isFinite(amount);
+		}
+	}
+
+	/** Vanilla's names of the ways to change an attribute. */
+	static final List<String> HOWS = List.of("add_value", "add_multiplied_base", "add_multiplied_total");
+	static final List<String> EFFECT_KINDS = List.of("beneficial", "harmful", "neutral");
+
+	/** A mod's effect (format 15), by number after vanilla's. {@code color} 0xRRGGBB; {@code instant}: it doesn't last. */
+	public record EffectKind(String id, String kind, int color, boolean instant, List<EffectChange> changes) {
+		Identifier identifier() {
+			return Identifier.parse(id);
+		}
+
+		boolean usable(Predicate<String> knownAttribute) {
+			return EFFECT_KINDS.contains(kind) && color >= 0 && color <= 0xFFFFFF && changes != null && changes.size() <= MAX_GIVEN
+				&& changes.stream().allMatch(c -> c != null && c.usable(knownAttribute));
+		}
+	}
+
+	/** What a potion gives: {@code ticks} -1 for good, {@code level} from 1. */
+	public record Given(String effect, int ticks, int level) {
+		boolean usable(Predicate<String> knownEffect) {
+			return effect != null && knownEffect.test(effect) && (ticks == -1 || ticks > 0) && level >= 1 && level <= 256;
+		}
+	}
+
+	/** A mod's potion (format 15), by number after vanilla's; {@code name} ends its text keys. */
+	public record PotionKind(String id, String name, List<Given> effects) {
+		Identifier identifier() {
+			return Identifier.parse(id);
+		}
+	}
+
+	/** The most effects and potions, and what one of them changes or gives. */
+	static final int MAX_EFFECTS = 4096;
+	static final int MAX_GIVEN = 64;
 
 	/** The most attributes. */
 	static final int MAX_ATTRIBUTES = 4096;
@@ -355,6 +398,7 @@ public record ContentList(
 			Identifier id = Identifier.tryParse(name);
 			return id != null && BuiltInRegistries.ATTRIBUTE.getValue(id) instanceof RangedAttribute a ? a.getDefaultValue() : null;
 		}));
+		problems.addAll(effectProblems(name -> vanillaHas(BuiltInRegistries.ATTRIBUTE, name), name -> vanillaHas(BuiltInRegistries.MOB_EFFECT, name)));
 		if (menus != null) {
 			problems.addAll(menuProblems(bundle_format, menus, items));
 		}
@@ -403,6 +447,11 @@ public record ContentList(
 		return problems;
 	}
 
+	private static boolean vanillaHas(net.minecraft.core.Registry<?> registry, String name) {
+		Identifier id = Identifier.tryParse(name);
+		return id != null && registry.containsKey(id);
+	}
+
 	/** Attributes (format 14): each a mod's own name, once, with its start in its range; a changed range is one of vanilla's. */
 	List<String> attributeProblems(Function<String, Double> vanilla) {
 		List<String> problems = new ArrayList<>();
@@ -436,6 +485,56 @@ public record ContentList(
 			}
 		}
 		return problems;
+	}
+
+	/** Effects and potions (format 15): each a mod's own name, once; what they name is vanilla's or listed. */
+	List<String> effectProblems(Predicate<String> vanillaAttribute, Predicate<String> vanillaEffect) {
+		List<String> problems = new ArrayList<>();
+		if (effects == null && potions == null) {
+			return problems;
+		}
+		if (bundle_format < 15) {
+			problems.add("effects in a format " + bundle_format + " bundle");
+		}
+		List<EffectKind> made = effects == null ? List.of() : effects;
+		List<PotionKind> bottled = potions == null ? List.of() : potions;
+		if (made.size() > MAX_EFFECTS || bottled.size() > MAX_EFFECTS) {
+			problems.add("it has more than " + MAX_EFFECTS + " effects or potions");
+			return problems;
+		}
+		Set<String> ownAttributes = new HashSet<>();
+		if (attributes != null) {
+			attributes.stream().filter(a -> a != null && a.id() != null).forEach(a -> ownAttributes.add(a.id()));
+		}
+		Predicate<String> knownAttribute = name -> ownAttributes.contains(name) || vanillaAttribute.test(name);
+		Set<String> known = new HashSet<>();
+		for (EffectKind e : made) {
+			if (notOwn(e == null ? null : e.id())) {
+				problems.add((e == null ? "an effect" : "effect " + e.id()) + ": not a mod's own name");
+			} else if (!known.add(e.id())) {
+				problems.add("effect " + e.id() + ": listed twice");
+			} else if (!e.usable(knownAttribute)) {
+				problems.add("effect " + e.id() + ": a kind, colour or change this game can't use");
+			}
+		}
+		Set<String> names = new HashSet<>();
+		for (PotionKind p : bottled) {
+			if (notOwn(p == null ? null : p.id())) {
+				problems.add((p == null ? "a potion" : "potion " + p.id()) + ": not a mod's own name");
+			} else if (!names.add(p.id())) {
+				problems.add("potion " + p.id() + ": listed twice");
+			} else if (p.name() == null || p.name().isEmpty() || p.name().length() > 256 || p.effects() == null || p.effects().size() > MAX_GIVEN
+				|| !p.effects().stream().allMatch(g -> g != null && g.usable(name -> known.contains(name) || vanillaEffect.test(name)))) {
+				problems.add("potion " + p.id() + ": a name or effect this game can't use");
+			}
+		}
+		return problems;
+	}
+
+	/** Whether this isn't the name of something a mod added. */
+	private static boolean notOwn(String name) {
+		Identifier id = name == null ? null : Identifier.tryParse(name);
+		return id == null || id.getNamespace().equals(Identifier.DEFAULT_NAMESPACE);
 	}
 
 	/** Sounds (format 12): each a mod's own name, once; a block's are vanilla's or among them. */

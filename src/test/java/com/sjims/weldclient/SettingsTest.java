@@ -183,6 +183,35 @@ class SettingsTest {
 	}
 
 	@Test
+	void contentListReadsFormat15EffectsAndPotions() {
+		String list = """
+			{ "bundle_format": 15, "minecraft": "26.3", "vanilla_blocks": 1, "vanilla_states": 1, "vanilla_items": 1,
+			  "vanilla_attributes": 35, "attributes": [{ "id": "t:luck", "default": 0, "min": 0, "max": 10 }],
+			  "vanilla_effects": 40, "effects": [%s], "vanilla_potions": 46, "potions": [%s], "entries": [] }""";
+		String sight = """
+			{ "id": "t:sight", "kind": "beneficial", "color": 14684511, "instant": false,
+			  "changes": [{ "attribute": "t:luck", "id": "weld:t/effect/sight", "how": "add_value", "amount": 1.0 }] }""";
+		String potion = "{ \"id\": \"t:sight\", \"name\": \"t.sight\", \"effects\": [{ \"effect\": \"%s\", \"ticks\": %d, \"level\": 1 }] }";
+		java.util.function.Predicate<String> attribute = "minecraft:luck"::equals;
+		java.util.function.Predicate<String> effect = "minecraft:speed"::equals;
+		ContentList good = ContentList.parse(list.formatted(sight, potion.formatted("t:sight", 3600)));
+		assertEquals(List.of(), good.effectProblems(attribute, effect));
+		assertEquals(40, good.vanilla_effects());
+		assertEquals(46, good.vanilla_potions());
+		assertEquals(List.of(new ContentList.EffectChange("t:luck", "weld:t/effect/sight", "add_value", 1)), good.effects().getFirst().changes());
+		assertEquals(List.of(new ContentList.Given("t:sight", 3600, 1)), good.potions().getFirst().effects());
+		assertEquals(List.of(), ContentList.parse(list.formatted(sight, potion.formatted("minecraft:speed", -1))).effectProblems(attribute, effect));
+
+		String wrong = String.join(",", sight, sight, sight.replace("t:sight", "minecraft:sight"), sight.replace("t:sight", "t:a").replace("beneficial", "nice"),
+			sight.replace("t:sight", "t:b").replace("add_value", "add"), sight.replace("t:sight", "t:c").replace("t:luck", "t:lukc"));
+		assertEquals(5, ContentList.parse(list.formatted(wrong, potion.formatted("t:sight", 1))).effectProblems(attribute, effect).size());
+		String wrongPotions = String.join(",", potion.formatted("t:nothing", 1), potion.formatted("t:sight", 0).replace("t:sight\", \"name", "t:x\", \"name"),
+			potion.formatted("t:sight", 1));
+		assertEquals(3, ContentList.parse(list.formatted(sight, wrongPotions)).effectProblems(attribute, effect).size());
+		assertEquals(1, ContentList.parse(list.replace("\"bundle_format\": 15", "\"bundle_format\": 14").formatted(sight, "")).effectProblems(attribute, effect).size());
+	}
+
+	@Test
 	void contentListReadsFormat9Immovable() {
 		ContentList list = ContentList.parse("""
 			{ "bundle_format": 9, "minecraft": "26.3", "vanilla_blocks": 1, "vanilla_states": 1, "vanilla_items": 1, "entries": [
