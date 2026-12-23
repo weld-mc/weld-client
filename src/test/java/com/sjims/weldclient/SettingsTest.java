@@ -166,6 +166,23 @@ class SettingsTest {
 	}
 
 	@Test
+	void contentListReadsFormat14Attributes() {
+		String list = """
+			{ "bundle_format": 14, "minecraft": "26.3", "vanilla_blocks": 1, "vanilla_states": 1, "vanilla_items": 1, "vanilla_attributes": 35,
+			  "attributes": [%s], "attribute_ranges": [%s], "entries": [] }""";
+		String luck = "{ \"id\": \"t:luck\", \"default\": 0.0, \"min\": 0.0, \"max\": 10.0 }";
+		java.util.function.Function<String, Double> vanilla = id -> id.equals("minecraft:max_health") ? 20.0 : null;
+		ContentList good = ContentList.parse(list.formatted(luck, "{ \"id\": \"minecraft:max_health\", \"min\": 1.0, \"max\": 4096.0 }"));
+		assertEquals(List.of(new ContentList.AttributeKind("t:luck", 0, 0, 10)), good.attributes());
+		assertEquals(35, good.vanilla_attributes());
+		assertEquals(List.of(), good.attributeProblems(vanilla));
+		String wrong = luck + "," + luck + ", { \"id\": \"minecraft:x\" }, { \"id\": \"t:a\", \"default\": 5, \"min\": 0, \"max\": 1 }";
+		String ranges = "{ \"id\": \"minecraft:max_health\", \"min\": 30, \"max\": 40 }, { \"id\": \"t:luck\", \"min\": 0, \"max\": 1 }";
+		assertEquals(5, ContentList.parse(list.formatted(wrong, ranges)).attributeProblems(vanilla).size());
+		assertEquals("attribute.name.t.tail.length", ContentRegistrar.attributeText(net.minecraft.resources.Identifier.parse("t:tail/length")));
+	}
+
+	@Test
 	void contentListReadsFormat9Immovable() {
 		ContentList list = ContentList.parse("""
 			{ "bundle_format": 9, "minecraft": "26.3", "vanilla_blocks": 1, "vanilla_states": 1, "vanilla_items": 1, "entries": [

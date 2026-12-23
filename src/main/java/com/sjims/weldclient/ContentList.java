@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 import com.google.gson.Gson;
@@ -14,6 +15,7 @@ import com.google.gson.annotations.SerializedName;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.ai.attributes.RangedAttribute;
 import net.minecraft.world.level.block.state.properties.Property;
 
 /**
@@ -25,7 +27,8 @@ public record ContentList(
 	int bundle_format, String minecraft, int vanilla_blocks, int vanilla_states, int vanilla_items, List<Entry> entries,
 	List<Tab> tabs, int vanilla_menu_types, List<Menu> menus, List<Hud> hud, List<Key> keys, List<Code> code,
 	int vanilla_block_entity_types, int vanilla_sound_events, List<Sound> sounds,
-	int vanilla_particle_types, List<ParticleKind> particles) {
+	int vanilla_particle_types, List<ParticleKind> particles,
+	int vanilla_attributes, List<AttributeKind> attributes, List<AttributeRange> attribute_ranges) {
 
 	/**
 	 * The bundle formats this Weld Client reads: every one from {@code MIN_BUNDLE_FORMAT} to
@@ -35,7 +38,7 @@ public record ContentList(
 	 * can send (docs/design/phase2.md, "Bundle formats").
 	 */
 	public static final int MIN_BUNDLE_FORMAT = 1;
-	public static final int BUNDLE_FORMAT = 13;
+	public static final int BUNDLE_FORMAT = 14;
 	/** A tab's name longer than this is refused: a cap against a hostile list. */
 	static final int MAX_TAB_NAME = 64;
 	/** More entries than any real server needs: a cap against a hostile list. */
@@ -82,6 +85,27 @@ public record ContentList(
 			return Identifier.parse(id);
 		}
 	}
+
+	/** A mod's attribute (format 14), by number after vanilla's: this game needs it for items' tooltips. */
+	public record AttributeKind(String id, @SerializedName("default") double start, double min, double max) {
+		Identifier identifier() {
+			return Identifier.parse(id);
+		}
+
+		boolean usable() {
+			return Double.isFinite(start) && Double.isFinite(min) && Double.isFinite(max) && min <= start && start <= max;
+		}
+	}
+
+	/** One of vanilla's attributes with another range (format 14). */
+	public record AttributeRange(String id, double min, double max) {
+		boolean usable() {
+			return Double.isFinite(min) && Double.isFinite(max) && min <= max;
+		}
+	}
+
+	/** The most attributes. */
+	static final int MAX_ATTRIBUTES = 4096;
 
 	/** The most particle kinds. */
 	static final int MAX_PARTICLES = 4096;
@@ -327,6 +351,10 @@ public record ContentList(
 			return id != null && BuiltInRegistries.SOUND_EVENT.containsKey(id);
 		}));
 		problems.addAll(particleProblems());
+		problems.addAll(attributeProblems(name -> {
+			Identifier id = Identifier.tryParse(name);
+			return id != null && BuiltInRegistries.ATTRIBUTE.getValue(id) instanceof RangedAttribute a ? a.getDefaultValue() : null;
+		}));
 		if (menus != null) {
 			problems.addAll(menuProblems(bundle_format, menus, items));
 		}
@@ -370,6 +398,41 @@ public record ContentList(
 				problems.add("particle " + p.id() + ": listed twice");
 			} else if (!(p.size() > 0 && p.size() <= 16) || p.lasts() < 1 || p.lasts() > 12_000 || !(Math.abs(p.gravity()) <= 10)) {
 				problems.add("particle " + p.id() + ": a size, time or gravity the game can't draw");
+			}
+		}
+		return problems;
+	}
+
+	/** Attributes (format 14): each a mod's own name, once, with its start in its range; a changed range is one of vanilla's. */
+	List<String> attributeProblems(Function<String, Double> vanilla) {
+		List<String> problems = new ArrayList<>();
+		if (attributes == null && attribute_ranges == null) {
+			return problems;
+		}
+		if (bundle_format < 14) {
+			problems.add("attributes in a format " + bundle_format + " bundle");
+		}
+		List<AttributeKind> made = attributes == null ? List.of() : attributes;
+		List<AttributeRange> ranges = attribute_ranges == null ? List.of() : attribute_ranges;
+		if (made.size() > MAX_ATTRIBUTES || ranges.size() > MAX_ATTRIBUTES) {
+			problems.add("it has more than " + MAX_ATTRIBUTES + " attributes");
+			return problems;
+		}
+		Set<String> known = new HashSet<>();
+		for (AttributeKind a : made) {
+			Identifier id = a == null || a.id() == null ? null : Identifier.tryParse(a.id());
+			if (id == null || id.getNamespace().equals(Identifier.DEFAULT_NAMESPACE)) {
+				problems.add((a == null ? "an attribute" : "attribute " + a.id()) + ": not a mod's own name");
+			} else if (!known.add(a.id())) {
+				problems.add("attribute " + a.id() + ": listed twice");
+			} else if (!a.usable()) {
+				problems.add("attribute " + a.id() + ": a range or start that isn't one");
+			}
+		}
+		for (AttributeRange r : ranges) {
+			Double own = r == null || r.id() == null ? null : vanilla.apply(r.id());
+			if (own == null || !r.usable() || own < r.min() || own > r.max()) {
+				problems.add((r == null ? "an attribute's range" : "the range of " + r.id()) + ": not one this game can use");
 			}
 		}
 		return problems;

@@ -18,7 +18,8 @@ final class Settings {
 		"minecraft:damage",
 		"minecraft:food",
 		"minecraft:consumable",
-		"minecraft:damage_resistant");
+		"minecraft:damage_resistant",
+		"minecraft:attribute_modifiers");
 
 	/** A component's value in vanilla's network form; {@code null} for a removed one. */
 	static byte[] decode(String base64) {

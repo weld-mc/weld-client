@@ -2,6 +2,11 @@
 
 Weld Client's versions. Each step of Weld that changes Weld Client bumps the patch version and gets a `vX.Y.Z` tag.
 
+## 0.1.12
+
+- Bundle format 14: the server's mods can add attributes, which items' tooltips name, and widen the range of vanilla's
+  (more hearts than 512); items can change attributes of whoever wears or holds them.
+
 ## 0.1.11
 
 - Bundle format 12: the server's mods can add sounds, and blocks can have their own.

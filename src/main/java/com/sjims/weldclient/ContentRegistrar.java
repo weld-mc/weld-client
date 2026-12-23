@@ -10,6 +10,7 @@ import java.util.TreeSet;
 import java.util.function.Function;
 
 import com.sjims.weldclient.mixin.PropertiesAccessor;
+import com.sjims.weldclient.mixin.RangedAttributeAccessor;
 import net.fabricmc.fabric.api.creativetab.v1.FabricCreativeModeTab;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -21,6 +22,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.util.valueproviders.ConstantInt;
+import net.minecraft.world.entity.ai.attributes.RangedAttribute;
 import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.BlockItem;
@@ -53,10 +55,10 @@ final class ContentRegistrar {
 		RedstoneLampBlock.class, RedstoneLampBlock::new);
 
 	/** Vanilla's counts in this game, measured before anything is registered. */
-	record Counts(int blocks, int states, int items, int menus, int blockEntityTypes, int sounds, int particles) {
+	record Counts(int blocks, int states, int items, int menus, int blockEntityTypes, int sounds, int particles, int attributes) {
 		static Counts now() {
 			return new Counts(BuiltInRegistries.BLOCK.size(), Block.BLOCK_STATE_REGISTRY.size(), BuiltInRegistries.ITEM.size(),
-				BuiltInRegistries.MENU.size(), BuiltInRegistries.BLOCK_ENTITY_TYPE.size(), BuiltInRegistries.SOUND_EVENT.size(), BuiltInRegistries.PARTICLE_TYPE.size());
+				BuiltInRegistries.MENU.size(), BuiltInRegistries.BLOCK_ENTITY_TYPE.size(), BuiltInRegistries.SOUND_EVENT.size(), BuiltInRegistries.PARTICLE_TYPE.size(), BuiltInRegistries.ATTRIBUTE.size());
 		}
 	}
 
@@ -94,6 +96,11 @@ final class ContentRegistrar {
 			problems.add("the server counts " + content.vanilla_particle_types() + " vanilla particles, this game " + vanilla.particles()
 				+ " (another mod added some first?), so particles would disconnect you");
 		}
+		// Format 14: and for attributes.
+		if (content.attributes() != null && vanilla.attributes() != content.vanilla_attributes()) {
+			problems.add("the server counts " + content.vanilla_attributes() + " vanilla attributes, this game " + vanilla.attributes()
+				+ " (another mod added some first?), so items would show the wrong ones");
+		}
 		for (ContentList.Entry e : content.blocks()) {
 			Block source = BuiltInRegistries.BLOCK.getValue(Identifier.parse(e.copy_of()));
 			if (!BLOCK_CLASSES.containsKey(source.getClass())) {
@@ -119,6 +126,11 @@ final class ContentRegistrar {
 		}
 	}
 
+	/** The language key of a mod's attribute, as the server writes it. */
+	static String attributeText(Identifier id) {
+		return "attribute.name." + id.getNamespace() + "." + id.getPath().replace('/', '.');
+	}
+
 	/** Registers every entry, in order. Call only after {@link #problems} found none. */
 	static void register(ContentList content) {
 		// Format 12: sounds first, as blocks are made with theirs.
@@ -129,6 +141,20 @@ final class ContentRegistrar {
 		}
 		if (content.particles() != null) {
 			WeldParticles.register(content.particles());
+		}
+		if (content.attributes() != null) {
+			for (ContentList.AttributeKind a : content.attributes()) {
+				Registry.register(BuiltInRegistries.ATTRIBUTE, a.identifier(),
+					new RangedAttribute(attributeText(a.identifier()), a.start(), a.min(), a.max()));
+			}
+		}
+		// The game works a value out again from the server's changes, so it must stop where the server does.
+		if (content.attribute_ranges() != null) {
+			for (ContentList.AttributeRange r : content.attribute_ranges()) {
+				RangedAttributeAccessor own = (RangedAttributeAccessor) BuiltInRegistries.ATTRIBUTE.getValue(Identifier.parse(r.id()));
+				own.weld$setMinValue(r.min());
+				own.weld$setMaxValue(r.max());
+			}
 		}
 		// Blocks whose item holds what was in them: their items come later in the list.
 		Set<Block> holding = new HashSet<>();
@@ -310,6 +336,16 @@ final class ContentRegistrar {
 					return p.id() + " has particle id " + actual + ", the server's is " + particle;
 				}
 				particle++;
+			}
+		}
+		if (content.attributes() != null) {
+			int attribute = content.vanilla_attributes();
+			for (ContentList.AttributeKind a : content.attributes()) {
+				int actual = BuiltInRegistries.ATTRIBUTE.getId(BuiltInRegistries.ATTRIBUTE.getValue(a.identifier()));
+				if (actual != attribute) {
+					return a.id() + " has attribute id " + actual + ", the server's is " + attribute;
+				}
+				attribute++;
 			}
 		}
 		if (content.menus() != null) {
