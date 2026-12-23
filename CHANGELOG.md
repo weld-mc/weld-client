@@ -2,6 +2,11 @@
 
 Weld Client's versions. Each step of Weld that changes Weld Client bumps the patch version and gets a `vX.Y.Z` tag.
 
+## 0.1.11
+
+- Bundle format 12: the server's mods can add sounds, and blocks can have their own.
+- Bundle format 13: the server's mods can add particles.
+
 ## 0.1.10
 
 - Bundle format 11: blocks can show items that are in them (a pedestal, a cutting board): standing or lying, still or

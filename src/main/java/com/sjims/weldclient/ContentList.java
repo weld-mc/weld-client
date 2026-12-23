@@ -24,7 +24,8 @@ import net.minecraft.world.level.block.state.properties.Property;
 public record ContentList(
 	int bundle_format, String minecraft, int vanilla_blocks, int vanilla_states, int vanilla_items, List<Entry> entries,
 	List<Tab> tabs, int vanilla_menu_types, List<Menu> menus, List<Hud> hud, List<Key> keys, List<Code> code,
-	int vanilla_block_entity_types) {
+	int vanilla_block_entity_types, int vanilla_sound_events, List<Sound> sounds,
+	int vanilla_particle_types, List<ParticleKind> particles) {
 
 	/**
 	 * The bundle formats this Weld Client reads: every one from {@code MIN_BUNDLE_FORMAT} to
@@ -34,7 +35,7 @@ public record ContentList(
 	 * can send (docs/design/phase2.md, "Bundle formats").
 	 */
 	public static final int MIN_BUNDLE_FORMAT = 1;
-	public static final int BUNDLE_FORMAT = 11;
+	public static final int BUNDLE_FORMAT = 13;
 	/** A tab's name longer than this is refused: a cap against a hostile list. */
 	static final int MAX_TAB_NAME = 64;
 	/** More entries than any real server needs: a cap against a hostile list. */
@@ -47,15 +48,46 @@ public record ContentList(
 	 * table instead of predicting the held block's placement. {@code immovable} (format 9; absent: false): it keeps
 	 * items or numbers, so pistons can't move it. {@code holds_items} (format 10; absent: false): its item holds what was
 	 * in it, as a shulker box, so it can't go inside another such block or a bundle. {@code shows} (format 11; absent:
-	 * nothing): the items it shows, in the order the server sends them.
+	 * nothing): the items it shows, in the order the server sends them. {@code sounds} (format 12; absent: the copy's).
 	 */
 	public record BlockSettings(float destroy_time, float explosion_resistance, float friction, boolean requires_tool, boolean used,
-		boolean immovable, boolean holds_items, List<Shown> shows) {
+		boolean immovable, boolean holds_items, List<Shown> shows, BlockSounds sounds) {
 		boolean usable() {
 			return Float.isFinite(destroy_time) && Float.isFinite(explosion_resistance) && Float.isFinite(friction)
 				&& (shows == null || shows.size() <= MAX_SHOWN && shows.stream().allMatch(s -> s != null && s.usable()));
 		}
 	}
+
+	/** A mod's sound (format 12), played by number after vanilla's; {@code range} in blocks when it's fixed. */
+	public record Sound(String id, Float range) {
+		Identifier identifier() {
+			return Identifier.parse(id);
+		}
+	}
+
+	/** A block's sounds (format 12), by name: vanilla's or one of {@code sounds}. */
+	public record BlockSounds(@SerializedName("break") String broken, String step, String place, String hit, String fall, float volume, float pitch) {
+		List<String> all() {
+			return java.util.Arrays.asList(broken, step, place, hit, fall);
+		}
+	}
+
+	/**
+	 * A mod's particle (format 13), sent by number after vanilla's. {@code size} in blocks, {@code lasts} in ticks,
+	 * {@code gravity} as the game has it (below 0 it rises), {@code tint} 0xRRGGBB.
+	 */
+	public record ParticleKind(String id, float size, int lasts, float gravity, boolean glows, boolean fades, int tint,
+		boolean collides, boolean always_shown) {
+		Identifier identifier() {
+			return Identifier.parse(id);
+		}
+	}
+
+	/** The most particle kinds. */
+	static final int MAX_PARTICLES = 4096;
+
+	/** The most sounds: a cap against a hostile list. */
+	static final int MAX_SOUNDS = 4096;
 
 	/** The most items one block shows: a cap against a hostile list, the server's own. */
 	static final int MAX_SHOWN = 32;
@@ -290,6 +322,11 @@ public record ContentList(
 				default -> problems.add(e.id() + ": unknown kind " + e.kind());
 			}
 		}
+		problems.addAll(soundProblems(name -> {
+			Identifier id = Identifier.tryParse(name);
+			return id != null && BuiltInRegistries.SOUND_EVENT.containsKey(id);
+		}));
+		problems.addAll(particleProblems());
 		if (menus != null) {
 			problems.addAll(menuProblems(bundle_format, menus, items));
 		}
@@ -307,6 +344,73 @@ public record ContentList(
 				Identifier i = Identifier.tryParse(id);
 				return isVanilla(i) && BuiltInRegistries.ITEM.containsKey(i);
 			}));
+		}
+		return problems;
+	}
+
+	/** Particles (format 13): each a mod's own name, once, with numbers the game can draw. */
+	List<String> particleProblems() {
+		List<String> problems = new ArrayList<>();
+		if (particles == null) {
+			return problems;
+		}
+		if (bundle_format < 13) {
+			problems.add("particles in a format " + bundle_format + " bundle");
+		}
+		if (particles.size() > MAX_PARTICLES) {
+			problems.add("it has " + particles.size() + " kinds of particle, more than " + MAX_PARTICLES);
+			return problems;
+		}
+		Set<String> known = new HashSet<>();
+		for (ParticleKind p : particles) {
+			Identifier id = p == null || p.id() == null ? null : Identifier.tryParse(p.id());
+			if (id == null || id.getNamespace().equals(Identifier.DEFAULT_NAMESPACE)) {
+				problems.add((p == null ? "a particle" : "particle " + p.id()) + ": not a mod's own name");
+			} else if (!known.add(p.id())) {
+				problems.add("particle " + p.id() + ": listed twice");
+			} else if (!(p.size() > 0 && p.size() <= 16) || p.lasts() < 1 || p.lasts() > 12_000 || !(Math.abs(p.gravity()) <= 10)) {
+				problems.add("particle " + p.id() + ": a size, time or gravity the game can't draw");
+			}
+		}
+		return problems;
+	}
+
+	/** Sounds (format 12): each a mod's own name, once; a block's are vanilla's or among them. */
+	List<String> soundProblems(Predicate<String> vanillaSound) {
+		List<String> problems = new ArrayList<>();
+		Set<String> known = new HashSet<>();
+		if (sounds != null) {
+			if (bundle_format < 12) {
+				problems.add("sounds in a format " + bundle_format + " bundle");
+			}
+			if (sounds.size() > MAX_SOUNDS) {
+				problems.add("it has " + sounds.size() + " sounds, more than " + MAX_SOUNDS);
+				return problems;
+			}
+			for (Sound s : sounds) {
+				Identifier id = s == null || s.id() == null ? null : Identifier.tryParse(s.id());
+				if (id == null || id.getNamespace().equals(Identifier.DEFAULT_NAMESPACE)) {
+					problems.add((s == null ? "a sound" : "sound " + s.id()) + ": not a mod's own name");
+				} else if (!known.add(s.id())) {
+					problems.add("sound " + s.id() + ": listed twice");
+				} else if (s.range() != null && !(s.range() > 0 && s.range() <= 512)) {
+					problems.add("sound " + s.id() + ": its range is " + s.range());
+				}
+			}
+		}
+		for (Entry e : entries) {
+			BlockSounds own = e == null || e.block() == null ? null : e.block().sounds();
+			if (own == null) {
+				continue;
+			}
+			if (!(Float.isFinite(own.volume()) && own.volume() >= 0 && Float.isFinite(own.pitch()) && own.pitch() >= 0)) {
+				problems.add(e.id() + ": its sounds' volume or pitch isn't a number");
+			}
+			for (String name : own.all()) {
+				if (name == null || !known.contains(name) && !vanillaSound.test(name)) {
+					problems.add(e.id() + ": sounds like " + name + ", which isn't a sound");
+				}
+			}
 		}
 		return problems;
 	}

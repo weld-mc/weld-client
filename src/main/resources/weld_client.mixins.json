@@ -3,7 +3,7 @@
 	"package": "com.sjims.weldclient.mixin",
 	"compatibilityLevel": "JAVA_25",
 	"mixins": ["InitializerEntryAccessor", "InitializersAccessor", "PropertiesAccessor"],
-	"client": ["ConnectScreenMixin", "DisconnectScreenMixin", "ListenerAccessor", "MinecraftMixin", "OptionsMixin", "RegistryDataCollectorMixin", "UseItemOnMixin"],
+	"client": ["ConnectScreenMixin", "DisconnectScreenMixin", "ListenerAccessor", "MinecraftMixin", "OptionsMixin", "ParticleResourcesMixin", "RegistryDataCollectorMixin", "UseItemOnMixin"],
 	"injectors": {
 		"defaultRequire": 1
 	}

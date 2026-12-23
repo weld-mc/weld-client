@@ -111,6 +111,60 @@ class SettingsTest {
 		assertEquals(0.015625F, ShownItemsRenderer.lift(new ContentList.Shown(0, 1, 0, 0.5F, true, false), box), "half its thickness, lying down");
 	}
 
+	private static ContentList sounds(String sounds, String step) {
+		return ContentList.parse("""
+			{ "bundle_format": 12, "minecraft": "26.3", "vanilla_blocks": 1, "vanilla_states": 1, "vanilla_items": 1, "vanilla_sound_events": 1991,
+			  "sounds": [%s], "entries": [
+			  { "kind": "block", "id": "t:gong", "copy_of": "minecraft:stone", "looks_like": "minecraft:stone", "name": "Gong",
+			    "block": { "destroy_time": 1, "explosion_resistance": 6, "friction": 0.6, "requires_tool": true,
+			      "sounds": { "break": "minecraft:a", "step": "%s", "place": "minecraft:a", "hit": "minecraft:a", "fall": "minecraft:a", "volume": 1.0, "pitch": 0.5 } } }
+			] }""".formatted(sounds, step));
+	}
+
+	@Test
+	void contentListReadsFormat12Sounds() {
+		ContentList list = sounds("{ \"id\": \"t:chime\", \"range\": null }, { \"id\": \"t:hum\", \"range\": 8.0 }", "t:chime");
+		assertEquals(List.of(new ContentList.Sound("t:chime", null), new ContentList.Sound("t:hum", 8F)), list.sounds());
+		assertEquals(1991, list.vanilla_sound_events());
+		assertEquals(List.of("minecraft:a", "t:chime", "minecraft:a", "minecraft:a", "minecraft:a"), list.entries().get(0).block().sounds().all());
+		assertEquals(List.of(), list.soundProblems("minecraft:a"::equals));
+	}
+
+	@Test
+	void wrongSoundsAreRefused() {
+		assertEquals(List.of("t:gong: sounds like t:other, which isn't a sound"), sounds("", "t:other").soundProblems("minecraft:a"::equals));
+		assertEquals(3, sounds("{ \"id\": \"minecraft:x\" }, { \"id\": \"t:a\" }, { \"id\": \"t:a\" }, { \"id\": \"t:b\", \"range\": -1 }", "t:a")
+			.soundProblems("minecraft:a"::equals).size());
+	}
+
+	private static ContentList particles(String particles) {
+		return ContentList.parse("""
+			{ "bundle_format": 13, "minecraft": "26.3", "vanilla_blocks": 1, "vanilla_states": 1, "vanilla_items": 1, "vanilla_particle_types": 120,
+			  "particles": [%s], "entries": [] }""".formatted(particles));
+	}
+
+	private static String particle(String id, String size, int lasts) {
+		return """
+			{ "id": "%s", "size": %s, "lasts": %d, "gravity": -0.1, "glows": true, "fades": false, "tint": 16711935, "collides": true, "always_shown": false }""".formatted(id, size, lasts);
+	}
+
+	@Test
+	void contentListReadsFormat13Particles() {
+		ContentList list = particles(particle("t:spark", "0.25", 20));
+		assertEquals(List.of(new ContentList.ParticleKind("t:spark", 0.25F, 20, -0.1F, true, false, 0xFF00FF, true, false)), list.particles());
+		assertEquals(120, list.vanilla_particle_types());
+		assertEquals(List.of(), list.particleProblems());
+		assertEquals(1F, WeldParticles.alpha(10, 20));
+		assertEquals(0.5F, WeldParticles.alpha(15, 20));
+	}
+
+	@Test
+	void wrongParticlesAreRefused() {
+		String good = particle("t:a", "0.1", 20);
+		assertEquals(5, particles(String.join(",", good, good, particle("minecraft:a", "0.1", 20), particle("t:b", "0", 20), particle("t:c", "17", 20), particle("t:d", "1", 0)))
+			.particleProblems().size());
+	}
+
 	@Test
 	void contentListReadsFormat9Immovable() {
 		ContentList list = ContentList.parse("""

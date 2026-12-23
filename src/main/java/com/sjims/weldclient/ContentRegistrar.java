@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Function;
@@ -18,6 +19,7 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRenderers;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.sounds.SoundEvent;
 import net.minecraft.util.valueproviders.ConstantInt;
 import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.inventory.MenuType;
@@ -28,6 +30,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.DropExperienceBlock;
 import net.minecraft.world.level.block.RedstoneLampBlock;
+import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
@@ -50,10 +53,10 @@ final class ContentRegistrar {
 		RedstoneLampBlock.class, RedstoneLampBlock::new);
 
 	/** Vanilla's counts in this game, measured before anything is registered. */
-	record Counts(int blocks, int states, int items, int menus, int blockEntityTypes) {
+	record Counts(int blocks, int states, int items, int menus, int blockEntityTypes, int sounds, int particles) {
 		static Counts now() {
 			return new Counts(BuiltInRegistries.BLOCK.size(), Block.BLOCK_STATE_REGISTRY.size(), BuiltInRegistries.ITEM.size(),
-				BuiltInRegistries.MENU.size(), BuiltInRegistries.BLOCK_ENTITY_TYPE.size());
+				BuiltInRegistries.MENU.size(), BuiltInRegistries.BLOCK_ENTITY_TYPE.size(), BuiltInRegistries.SOUND_EVENT.size(), BuiltInRegistries.PARTICLE_TYPE.size());
 		}
 	}
 
@@ -80,6 +83,16 @@ final class ContentRegistrar {
 		if (showsItems(content) && vanilla.blockEntityTypes() != content.vanilla_block_entity_types()) {
 			problems.add("the server counts " + content.vanilla_block_entity_types() + " vanilla kinds of block entity, this game "
 				+ vanilla.blockEntityTypes() + " (another mod added some first?), so blocks that show items would disconnect you");
+		}
+		// Format 12: and for sounds (bug G1).
+		if (content.sounds() != null && vanilla.sounds() != content.vanilla_sound_events()) {
+			problems.add("the server counts " + content.vanilla_sound_events() + " vanilla sounds, this game " + vanilla.sounds()
+				+ " (another mod added some first?), so you would hear the wrong ones");
+		}
+		// Format 13: and for particles.
+		if (content.particles() != null && vanilla.particles() != content.vanilla_particle_types()) {
+			problems.add("the server counts " + content.vanilla_particle_types() + " vanilla particles, this game " + vanilla.particles()
+				+ " (another mod added some first?), so particles would disconnect you");
 		}
 		for (ContentList.Entry e : content.blocks()) {
 			Block source = BuiltInRegistries.BLOCK.getValue(Identifier.parse(e.copy_of()));
@@ -108,6 +121,15 @@ final class ContentRegistrar {
 
 	/** Registers every entry, in order. Call only after {@link #problems} found none. */
 	static void register(ContentList content) {
+		// Format 12: sounds first, as blocks are made with theirs.
+		if (content.sounds() != null) {
+			for (ContentList.Sound s : content.sounds()) {
+				Registry.register(BuiltInRegistries.SOUND_EVENT, s.identifier(), new SoundEvent(s.identifier(), Optional.ofNullable(s.range())));
+			}
+		}
+		if (content.particles() != null) {
+			WeldParticles.register(content.particles());
+		}
 		// Blocks whose item holds what was in them: their items come later in the list.
 		Set<Block> holding = new HashSet<>();
 		for (ContentList.Entry e : content.entries()) {
@@ -126,6 +148,9 @@ final class ContentRegistrar {
 						// Format 9: the client works out piston moves itself, so it must know what won't move.
 						if (own.immovable()) {
 							properties.pushReaction(PushReaction.IMMOVEABLE);
+						}
+						if (own.sounds() != null) {
+							properties.sound(soundType(own.sounds()));
 						}
 					}
 					// Format 3: its own light, else the copy's (copied above, per state).
@@ -189,6 +214,15 @@ final class ContentRegistrar {
 				registerMenu(m);
 			}
 		}
+	}
+
+	/** A block's own sounds; {@link ContentList#problems} checked their names. */
+	private static SoundType soundType(ContentList.BlockSounds s) {
+		return new SoundType(s.volume(), s.pitch(), sound(s.broken()), sound(s.step()), sound(s.place()), sound(s.hit()), sound(s.fall()));
+	}
+
+	private static SoundEvent sound(String name) {
+		return BuiltInRegistries.SOUND_EVENT.getValue(Identifier.parse(name));
 	}
 
 	private static void registerMenu(ContentList.Menu layout) {
@@ -256,6 +290,26 @@ final class ContentRegistrar {
 			int actual = BuiltInRegistries.BLOCK_ENTITY_TYPE.getId(ShownItems.type());
 			if (actual != content.vanilla_block_entity_types()) {
 				return ShownItems.TYPE_ID + " has block entity type id " + actual + ", the server's is " + content.vanilla_block_entity_types();
+			}
+		}
+		if (content.sounds() != null) {
+			int sound = content.vanilla_sound_events();
+			for (ContentList.Sound s : content.sounds()) {
+				int actual = BuiltInRegistries.SOUND_EVENT.getId(BuiltInRegistries.SOUND_EVENT.getValue(s.identifier()));
+				if (actual != sound) {
+					return s.id() + " has sound id " + actual + ", the server's is " + sound;
+				}
+				sound++;
+			}
+		}
+		if (content.particles() != null) {
+			int particle = content.vanilla_particle_types();
+			for (ContentList.ParticleKind p : content.particles()) {
+				int actual = BuiltInRegistries.PARTICLE_TYPE.getId(BuiltInRegistries.PARTICLE_TYPE.getValue(p.identifier()));
+				if (actual != particle) {
+					return p.id() + " has particle id " + actual + ", the server's is " + particle;
+				}
+				particle++;
 			}
 		}
 		if (content.menus() != null) {
