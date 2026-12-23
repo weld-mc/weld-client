@@ -2,6 +2,11 @@
 
 Weld Client's versions. Each step of Weld that changes Weld Client bumps the patch version and gets a `vX.Y.Z` tag.
 
+## 0.1.10
+
+- Bundle format 11: blocks can show items that are in them (a pedestal, a cutting board): standing or lying, still or
+  turning, at the size and place the mod gives.
+
 ## 0.1.9
 
 - Bundle format 10: a mod's screen can have grids of slots, which shift-clicks fill as one range, as a chest's; and

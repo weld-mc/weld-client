@@ -23,7 +23,8 @@ import net.minecraft.world.level.block.state.properties.Property;
  */
 public record ContentList(
 	int bundle_format, String minecraft, int vanilla_blocks, int vanilla_states, int vanilla_items, List<Entry> entries,
-	List<Tab> tabs, int vanilla_menu_types, List<Menu> menus, List<Hud> hud, List<Key> keys, List<Code> code) {
+	List<Tab> tabs, int vanilla_menu_types, List<Menu> menus, List<Hud> hud, List<Key> keys, List<Code> code,
+	int vanilla_block_entity_types) {
 
 	/**
 	 * The bundle formats this Weld Client reads: every one from {@code MIN_BUNDLE_FORMAT} to
@@ -33,7 +34,7 @@ public record ContentList(
 	 * can send (docs/design/phase2.md, "Bundle formats").
 	 */
 	public static final int MIN_BUNDLE_FORMAT = 1;
-	public static final int BUNDLE_FORMAT = 10;
+	public static final int BUNDLE_FORMAT = 11;
 	/** A tab's name longer than this is refused: a cap against a hostile list. */
 	static final int MAX_TAB_NAME = 64;
 	/** More entries than any real server needs: a cap against a hostile list. */
@@ -45,12 +46,31 @@ public record ContentList(
 	 * (format 8; absent: false): it has a mod's right-click hook, so the client takes the click as on a crafting
 	 * table instead of predicting the held block's placement. {@code immovable} (format 9; absent: false): it keeps
 	 * items or numbers, so pistons can't move it. {@code holds_items} (format 10; absent: false): its item holds what was
-	 * in it, as a shulker box, so it can't go inside another such block or a bundle.
+	 * in it, as a shulker box, so it can't go inside another such block or a bundle. {@code shows} (format 11; absent:
+	 * nothing): the items it shows, in the order the server sends them.
 	 */
 	public record BlockSettings(float destroy_time, float explosion_resistance, float friction, boolean requires_tool, boolean used,
-		boolean immovable, boolean holds_items) {
+		boolean immovable, boolean holds_items, List<Shown> shows) {
 		boolean usable() {
-			return Float.isFinite(destroy_time) && Float.isFinite(explosion_resistance) && Float.isFinite(friction);
+			return Float.isFinite(destroy_time) && Float.isFinite(explosion_resistance) && Float.isFinite(friction)
+				&& (shows == null || shows.size() <= MAX_SHOWN && shows.stream().allMatch(s -> s != null && s.usable()));
+		}
+	}
+
+	/** The most items one block shows: a cap against a hostile list, the server's own. */
+	static final int MAX_SHOWN = 32;
+
+	/**
+	 * One item a block shows (format 11): the point it rests on, from the block's lower north-west corner, in blocks; how
+	 * big it is; lying down or standing; turning or still.
+	 */
+	public record Shown(float x, float y, float z, float size, boolean flat, boolean spins) {
+		boolean usable() {
+			return near(x) && near(y) && near(z) && size > 0 && size <= 4;
+		}
+
+		private static boolean near(float at) {
+			return at >= -2 && at <= 3;
 		}
 	}
 

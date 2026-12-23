@@ -83,6 +83,35 @@ class SettingsTest {
 	}
 
 	@Test
+	void contentListReadsFormat11ShownItems() {
+		ContentList list = ContentList.parse("""
+			{ "bundle_format": 11, "minecraft": "26.3", "vanilla_blocks": 1, "vanilla_states": 1, "vanilla_items": 1, "vanilla_block_entity_types": 49, "entries": [
+			  { "kind": "block", "id": "t:board", "copy_of": "minecraft:stone", "looks_like": "minecraft:stone", "name": "Board",
+			    "block": { "destroy_time": 1, "explosion_resistance": 6, "friction": 0.6, "requires_tool": true, "immovable": true,
+			      "shows": [{ "x": 0.25, "y": 1.0, "z": 0.5, "size": 0.75, "flat": true, "spins": false }] } }
+			] }""");
+		ContentList.BlockSettings block = list.entries().get(0).block();
+		assertEquals(List.of(new ContentList.Shown(0.25F, 1, 0.5F, 0.75F, true, false)), block.shows());
+		assertEquals(49, list.vanilla_block_entity_types());
+		assertEquals(true, block.usable());
+	}
+
+	@Test
+	void shownItemsMustBeOnTheirBlock() {
+		assertEquals(false, new ContentList.Shown(Float.NaN, 1, 0, 1, false, false).usable());
+		assertEquals(false, new ContentList.Shown(0, 100, 0, 1, false, false).usable());
+		assertEquals(false, new ContentList.Shown(0, 1, 0, 0, false, false).usable());
+		assertEquals(false, new ContentList.Shown(0, 1, 0, Float.POSITIVE_INFINITY, false, false).usable());
+	}
+
+	@Test
+	void shownItemsRestOnTheirPoint() {
+		net.minecraft.world.phys.AABB box = new net.minecraft.world.phys.AABB(-0.5, -0.5, -0.03125, 0.5, 0.5, 0.03125);
+		assertEquals(0.25F, ShownItemsRenderer.lift(new ContentList.Shown(0, 1, 0, 0.5F, false, false), box));
+		assertEquals(0.015625F, ShownItemsRenderer.lift(new ContentList.Shown(0, 1, 0, 0.5F, true, false), box), "half its thickness, lying down");
+	}
+
+	@Test
 	void contentListReadsFormat9Immovable() {
 		ContentList list = ContentList.parse("""
 			{ "bundle_format": 9, "minecraft": "26.3", "vanilla_blocks": 1, "vanilla_states": 1, "vanilla_items": 1, "entries": [

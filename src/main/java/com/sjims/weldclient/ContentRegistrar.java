@@ -14,6 +14,7 @@ import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.client.gui.screens.MenuScreens;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderers;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
@@ -49,10 +50,10 @@ final class ContentRegistrar {
 		RedstoneLampBlock.class, RedstoneLampBlock::new);
 
 	/** Vanilla's counts in this game, measured before anything is registered. */
-	record Counts(int blocks, int states, int items, int menus) {
+	record Counts(int blocks, int states, int items, int menus, int blockEntityTypes) {
 		static Counts now() {
 			return new Counts(BuiltInRegistries.BLOCK.size(), Block.BLOCK_STATE_REGISTRY.size(), BuiltInRegistries.ITEM.size(),
-				BuiltInRegistries.MENU.size());
+				BuiltInRegistries.MENU.size(), BuiltInRegistries.BLOCK_ENTITY_TYPE.size());
 		}
 	}
 
@@ -75,6 +76,11 @@ final class ContentRegistrar {
 			problems.add("the server counts " + content.vanilla_menu_types() + " vanilla screens, this game " + vanilla.menus()
 				+ " (another mod added screens first?), so mod screens would open the wrong menu");
 		}
+		// Format 11: the same for the block entity type of the blocks that show items (bug F17).
+		if (showsItems(content) && vanilla.blockEntityTypes() != content.vanilla_block_entity_types()) {
+			problems.add("the server counts " + content.vanilla_block_entity_types() + " vanilla kinds of block entity, this game "
+				+ vanilla.blockEntityTypes() + " (another mod added some first?), so blocks that show items would disconnect you");
+		}
 		for (ContentList.Entry e : content.blocks()) {
 			Block source = BuiltInRegistries.BLOCK.getValue(Identifier.parse(e.copy_of()));
 			if (!BLOCK_CLASSES.containsKey(source.getClass())) {
@@ -83,6 +89,15 @@ final class ContentRegistrar {
 			}
 		}
 		return problems;
+	}
+
+	/** Whether a block shows items, so the game needs {@code weld:block}. */
+	private static boolean showsItems(ContentList content) {
+		return content.blocks().stream().anyMatch(e -> shows(e.block()));
+	}
+
+	private static boolean shows(ContentList.BlockSettings own) {
+		return own != null && own.shows() != null && !own.shows().isEmpty();
 	}
 
 	private static void addIfModded(TreeSet<String> namespaces, Identifier id) {
@@ -118,7 +133,10 @@ final class ContentRegistrar {
 					if (light != null) {
 						properties.lightLevel(state -> Settings.light(light, name -> valueName(state, name)));
 					}
-					Block block = BLOCK_CLASSES.get(source.getClass()).apply(properties);
+					Block block = shows(own) ? ShownItems.block(source.getClass(), properties) : BLOCK_CLASSES.get(source.getClass()).apply(properties);
+					if (shows(own)) {
+						ShownItems.add(block, own.shows());
+					}
 					// Format 8: a block with a mod's right-click hook takes the click (UsedBlocks).
 					if (own != null && own.used()) {
 						UsedBlocks.add(block);
@@ -146,6 +164,10 @@ final class ContentRegistrar {
 				}
 				default -> throw new IllegalStateException("unknown kind " + e.kind());
 			}
+		}
+		ShownItems.registerType();
+		if (ShownItems.type() != null) {
+			BlockEntityRenderers.register(ShownItems.type(), ShownItemsRenderer::new);
 		}
 		// Format 4: each mod's creative tab. Fabric's tab module adds pages, so they never take a vanilla
 		// tab's place (bug T3).
@@ -229,6 +251,12 @@ final class ContentRegistrar {
 				return e.id() + " has item id " + actual + ", the server's is " + item;
 			}
 			item++;
+		}
+		if (showsItems(content)) {
+			int actual = BuiltInRegistries.BLOCK_ENTITY_TYPE.getId(ShownItems.type());
+			if (actual != content.vanilla_block_entity_types()) {
+				return ShownItems.TYPE_ID + " has block entity type id " + actual + ", the server's is " + content.vanilla_block_entity_types();
+			}
 		}
 		if (content.menus() != null) {
 			int menu = content.vanilla_menu_types();
