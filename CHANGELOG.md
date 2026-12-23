@@ -2,6 +2,10 @@
 
 Weld Client's versions. Each step of Weld that changes Weld Client bumps the patch version and gets a `vX.Y.Z` tag.
 
+## 0.1.14
+
+- Bundle format 16: a mod's item can be a music disc, an armor trim material or a banner pattern item.
+
 ## 0.1.13
 
 - Bundle format 15: the server's mods can add effects, with their picture and colour, and potions of them.
