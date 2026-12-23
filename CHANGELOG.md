@@ -2,6 +2,11 @@
 
 Weld Client's versions. Each step of Weld that changes Weld Client bumps the patch version and gets a `vX.Y.Z` tag.
 
+## 0.1.9
+
+- Bundle format 10: a mod's screen can have grids of slots, which shift-clicks fill as one range, as a chest's; and
+  the item of a block that keeps its items when broken can't go inside another one or a bundle, as a shulker box.
+
 ## 0.1.8
 
 - Bundle format 9: a modded block that keeps items or numbers can't be moved by pistons, as the server has it, so

@@ -33,7 +33,7 @@ public record ContentList(
 	 * can send (docs/design/phase2.md, "Bundle formats").
 	 */
 	public static final int MIN_BUNDLE_FORMAT = 1;
-	public static final int BUNDLE_FORMAT = 9;
+	public static final int BUNDLE_FORMAT = 10;
 	/** A tab's name longer than this is refused: a cap against a hostile list. */
 	static final int MAX_TAB_NAME = 64;
 	/** More entries than any real server needs: a cap against a hostile list. */
@@ -44,10 +44,11 @@ public record ContentList(
 	 * with these, so a copy of `copy_of`'s would break blocks the server refuses (ghost blocks). {@code used}
 	 * (format 8; absent: false): it has a mod's right-click hook, so the client takes the click as on a crafting
 	 * table instead of predicting the held block's placement. {@code immovable} (format 9; absent: false): it keeps
-	 * items or numbers, so pistons can't move it.
+	 * items or numbers, so pistons can't move it. {@code holds_items} (format 10; absent: false): its item holds what was
+	 * in it, as a shulker box, so it can't go inside another such block or a bundle.
 	 */
 	public record BlockSettings(float destroy_time, float explosion_resistance, float friction, boolean requires_tool, boolean used,
-		boolean immovable) {
+		boolean immovable, boolean holds_items) {
 		boolean usable() {
 			return Float.isFinite(destroy_time) && Float.isFinite(explosion_resistance) && Float.isFinite(friction);
 		}
@@ -78,9 +79,16 @@ public record ContentList(
 	 * @param title      where the title is drawn
 	 * @param player_inventory where the player's inventory's first item is drawn, or null for none
 	 * @param fallback   shift-clicks between the inventory and the hotbar where no route says otherwise
+	 * @param groups     grids of slots (format 10; absent: none), which routes name as one
+	 * @param no_containers whether its slots refuse shulker boxes and the like (format 10; absent: false)
 	 */
 	public record Menu(String id, int width, int height, String background, List<Integer> title, List<MenuSlot> slots,
-		List<Integer> player_inventory, List<Route> routes, boolean fallback, List<Progress> progress, List<Button> buttons) {
+		List<Integer> player_inventory, List<Route> routes, boolean fallback, List<Progress> progress, List<Button> buttons,
+		List<Group> groups, boolean no_containers) {
+		public Menu {
+			groups = groups == null ? List.of() : groups;
+		}
+
 		/** Slots the menu has: the screen's, then the inventory's 27 and the hotbar's 9 (bug M2). */
 		int slotCount() {
 			return slots.size() + (player_inventory == null ? 0 : 36);
@@ -94,7 +102,10 @@ public record ContentList(
 	/** @param accepts "any", "nothing", "item" or "tag" ({@code accepts_id} names which) */
 	public record MenuSlot(String name, int x, int y, String accepts, String accepts_id) {}
 
-	/** Shift-click from a slot (or "player") to the first of these that takes anything. */
+	/** A grid: {@code count} slots from the one at {@code first}, filled by shift-clicks as one range. */
+	public record Group(String name, int first, int count) {}
+
+	/** Shift-click from a slot, a group (or "player") to the first of these that takes anything. */
 	public record Route(String from, List<String> to, String fill) {}
 
 	/** A bar filled by a data value from 0 to {@code max}, growing {@code towards} "right", "left", "up" or "down". */
@@ -522,6 +533,28 @@ public record ContentList(
 					}
 					default -> problems.add(which + ": slot " + s.name() + " accepts \"" + s.accepts() + "\", which this Weld Client doesn't know");
 				}
+			}
+			if (format < 10 && !(m.groups().isEmpty() && !m.no_containers())) {
+				problems.add(which + ": slot groups in a format " + format + " bundle");
+			}
+			// A group's slots are only reached through it: two routes can't share one.
+			int free = 0;
+			for (Group g : m.groups()) {
+				if (g == null || g.name() == null || !names.add(g.name()) || g.name().equals(PLAYER)) {
+					problems.add(which + ": a group is incomplete or its name is used twice");
+					continue;
+				}
+				if (g.count() < 1 || g.first() < free || g.count() > m.slots().size() - g.first()) {
+					problems.add(which + ": group " + g.name() + " isn't slots of its own");
+					continue;
+				}
+				free = g.first() + g.count();
+				for (MenuSlot s : m.slots().subList(g.first(), free)) {
+					if (s != null) {
+						slotNames.remove(s.name());
+					}
+				}
+				slotNames.add(g.name());
 			}
 			if (m.player_inventory() != null && !inside(m, m.player_inventory().get(0) - 1, m.player_inventory().get(1) - 1, 162, 76)) {
 				problems.add(which + ": the player's inventory is outside the screen");

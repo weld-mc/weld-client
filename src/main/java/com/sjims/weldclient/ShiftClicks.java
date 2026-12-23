@@ -11,7 +11,8 @@ final class ShiftClicks {
 	private ShiftClicks() {}
 
 	/**
-	 * The layout's shift-click routes as slot ranges, as the server makes them: a slot by its place; "player"
+	 * The layout's shift-click routes as slot ranges, as the server makes them: a slot or a
+	 * group by its place; "player"
 	 * as a source is the inventory and the hotbar (each with its own route under the fallback, which adds the
 	 * other half after the route's targets), as a target its 36 slots as one range, as vanilla's chest and
 	 * furnace (backward: the hotbar first, from the right).
@@ -28,8 +29,7 @@ final class ShiftClicks {
 				if (t.equals(ContentList.PLAYER)) {
 					targets.add(new int[] {n, n + 36});
 				} else {
-					int i = slot(layout, t);
-					targets.add(new int[] {i, i + 1});
+					targets.add(range(layout, t));
 				}
 			}
 			boolean backward = r.fill().equals("backward");
@@ -46,8 +46,8 @@ final class ShiftClicks {
 					out.add(new Moves(main[0], hotbar[1], targets, backward));
 				}
 			} else {
-				int i = slot(layout, r.from());
-				out.add(new Moves(i, i + 1, targets, backward));
+				int[] from = range(layout, r.from());
+				out.add(new Moves(from[0], from[1], targets, backward));
 			}
 		}
 		if (layout.fallback() && fromPlayer == null) {
@@ -57,10 +57,16 @@ final class ShiftClicks {
 		return out;
 	}
 
-	private static int slot(ContentList.Menu layout, String name) {
+	/** A group's slots, or the one slot of that name. */
+	private static int[] range(ContentList.Menu layout, String name) {
+		for (ContentList.Group g : layout.groups()) {
+			if (g.name().equals(name)) {
+				return new int[] {g.first(), g.first() + g.count()};
+			}
+		}
 		for (int i = 0; i < layout.slots().size(); i++) {
 			if (layout.slots().get(i).name().equals(name)) {
-				return i;
+				return new int[] {i, i + 1};
 			}
 		}
 		throw new IllegalArgumentException("no slot " + name);

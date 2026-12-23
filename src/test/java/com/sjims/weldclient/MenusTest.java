@@ -18,7 +18,7 @@ class MenusTest {
 			List.of(new ContentList.MenuSlot("input", 56, 35, "item", "gems:ruby"), new ContentList.MenuSlot("output", 116, 35, "nothing", null)),
 			List.of(8, 84), routes, fallback,
 			List.of(new ContentList.Progress("progress", 79, 34, 24, 17, "minecraft:container/furnace/burn_progress", 60, "right")),
-			List.of(new ContentList.Button("polish", 52, 60, 72, 20, "Polish")));
+			List.of(new ContentList.Button("polish", 52, 60, 72, 20, "Polish")), null, false);
 	}
 
 	private static final List<ContentList.Route> ROUTES = List.of(
@@ -41,7 +41,7 @@ class MenusTest {
 			List.of(new ContentList.MenuSlot("a", 0, 0, "any", null), new ContentList.MenuSlot("a", 10, 10, "weird", null)),
 			List.of(8, 84), List.of(new ContentList.Route("a", List.of("a", "c"), "forward"), new ContentList.Route("a", List.of("player"), "sideways")),
 			false, List.of(new ContentList.Progress("p", 0, 90, 10, 20, "minecraft:x", 40_000, "right")),
-			List.of(new ContentList.Button("b", 90, 90, 20, 20, "x".repeat(65))));
+			List.of(new ContentList.Button("b", 90, 90, 20, 20, "x".repeat(65))), null, false);
 		List<String> got = problems(5, outside);
 		for (String expected : List.of(
 			"screen gems:bad: slot a is outside the screen",
@@ -59,7 +59,7 @@ class MenusTest {
 		assertEquals(List.of("screen gems:polisher: listed twice"), problems(5, polisher(ROUTES, true), polisher(ROUTES, true)));
 		assertEquals(List.of("mod screens in a format 4 bundle"), problems(4, polisher(ROUTES, true)));
 		assertEquals(List.of("minecraft:polisher: not a mod's own name"), problems(5, new ContentList.Menu("minecraft:polisher", 1, 1, null,
-			List.of(0, 0), List.of(), null, List.of(), false, List.of(), List.of())));
+			List.of(0, 0), List.of(), null, List.of(), false, List.of(), List.of(), null, false)));
 		assertEquals(List.of("screen gems:polisher: slot input accepts gems:ruby, which isn't an item"),
 			ContentList.menuProblems(5, List.of(polisher(ROUTES, true)), Set.of()), "an item the list doesn't register");
 		List<ContentList.MenuSlot> many = new ArrayList<>();
@@ -67,7 +67,42 @@ class MenusTest {
 			many.add(new ContentList.MenuSlot("s" + i, 1, 1, "any", null));
 		}
 		assertEquals(List.of("screen gems:many: too many parts"), problems(5, new ContentList.Menu("gems:many", 256, 256, null, List.of(0, 0),
-			many, null, List.of(), false, List.of(), List.of())));
+			many, null, List.of(), false, List.of(), List.of(), null, false)));
+	}
+
+	/** A chest-like screen of one loose slot, then a grid of 3 by 2. */
+	private static ContentList.Menu crate(List<ContentList.Group> groups, List<ContentList.Route> routes) {
+		List<ContentList.MenuSlot> slots = new ArrayList<>();
+		slots.add(new ContentList.MenuSlot("key", 8, 60, "any", null));
+		for (int i = 0; i < 6; i++) {
+			slots.add(new ContentList.MenuSlot("items." + i, 8 + 18 * (i % 3), 18 + 18 * (i / 3), "any", null));
+		}
+		return new ContentList.Menu("gems:crate", 176, 166, null, List.of(8, 6), slots, List.of(8, 84), routes, false, List.of(), List.of(), groups, true);
+	}
+
+	/** Bug F14: a grid is one range, as the server's section. */
+	@Test
+	void aGridIsOneRange() {
+		List<ContentList.Group> groups = List.of(new ContentList.Group("items", 1, 6));
+		ContentList.Menu crate = crate(groups, List.of(new ContentList.Route("player", List.of("items", "key"), "forward"),
+			new ContentList.Route("items", List.of("player"), "backward")));
+		assertEquals(List.of(), problems(10, crate));
+		assertEquals("7..43 -> 1..7 0..1; 1..7 -> 7..43 backward; ", ranges(ShiftClicks.of(crate)));
+		assertEquals(List.of("screen gems:crate: slot groups in a format 9 bundle"), problems(9, crate));
+	}
+
+	@Test
+	void aBadGridIsRefused() {
+		assertEquals(List.of("screen gems:crate: group items isn't slots of its own"), problems(10, crate(List.of(new ContentList.Group("items", 1, 7)), List.of())));
+		assertEquals(List.of("screen gems:crate: group items isn't slots of its own"),
+			problems(10, crate(List.of(new ContentList.Group("items", 5, Integer.MAX_VALUE)), List.of())));
+		assertEquals(List.of("screen gems:crate: group b isn't slots of its own"),
+			problems(10, crate(List.of(new ContentList.Group("a", 1, 3), new ContentList.Group("b", 3, 2)), List.of())), "two groups share a slot");
+		assertEquals(List.of("screen gems:crate: a group is incomplete or its name is used twice"),
+			problems(10, crate(List.of(new ContentList.Group("key", 1, 3)), List.of())));
+		assertEquals(List.of("screen gems:crate: shift-click: items.0 is not a slot"),
+			problems(10, crate(List.of(new ContentList.Group("items", 1, 6)), List.of(new ContentList.Route("player", List.of("items.0"), "forward")))),
+			"a grid's slot is reached through the grid");
 	}
 
 	private static String ranges(List<ShiftClicks.Moves> moves) {

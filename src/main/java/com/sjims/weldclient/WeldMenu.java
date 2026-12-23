@@ -31,7 +31,7 @@ final class WeldMenu extends AbstractContainerMenu {
 		this.layout = layout;
 		SimpleContainer storage = new SimpleContainer(layout.slots().size());
 		for (int i = 0; i < layout.slots().size(); i++) {
-			addSlot(new LayoutSlot(storage, i, layout.slots().get(i)));
+			addSlot(new LayoutSlot(storage, i, layout.slots().get(i), layout.no_containers()));
 		}
 		if (layout.player_inventory() != null) {
 			addStandardInventorySlots(inventory, layout.player_inventory().get(0), layout.player_inventory().get(1));
@@ -89,15 +89,20 @@ final class WeldMenu extends AbstractContainerMenu {
 	private static final class LayoutSlot extends Slot {
 		private final ContentList.MenuSlot layout;
 		private final TagKey<net.minecraft.world.item.Item> tag;
+		private final boolean noContainers;
 
-		LayoutSlot(SimpleContainer storage, int index, ContentList.MenuSlot layout) {
+		LayoutSlot(SimpleContainer storage, int index, ContentList.MenuSlot layout, boolean noContainers) {
 			super(storage, index, layout.x(), layout.y());
 			this.layout = layout;
+			this.noContainers = noContainers;
 			this.tag = layout.accepts().equals("tag") ? TagKey.create(Registries.ITEM, Identifier.parse(layout.accepts_id())) : null;
 		}
 
 		@Override
 		public boolean mayPlace(ItemStack stack) {
+			if (noContainers && !stack.getItem().canFitInsideContainerItems()) {
+				return false;
+			}
 			return switch (layout.accepts()) {
 				case "any" -> true;
 				case "item" -> net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals(layout.accepts_id());

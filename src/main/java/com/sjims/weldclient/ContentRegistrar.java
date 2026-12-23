@@ -1,8 +1,10 @@
 package com.sjims.weldclient;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Function;
 
@@ -91,6 +93,8 @@ final class ContentRegistrar {
 
 	/** Registers every entry, in order. Call only after {@link #problems} found none. */
 	static void register(ContentList content) {
+		// Blocks whose item holds what was in them: their items come later in the list.
+		Set<Block> holding = new HashSet<>();
 		for (ContentList.Entry e : content.entries()) {
 			Identifier id = e.identifier();
 			switch (e.kind()) {
@@ -119,13 +123,17 @@ final class ContentRegistrar {
 					if (own != null && own.used()) {
 						UsedBlocks.add(block);
 					}
+					if (own != null && own.holds_items()) {
+						holding.add(block);
+					}
 					// Fabric's registry module numbers the new block's states after the ones before it.
 					Registry.register(BuiltInRegistries.BLOCK, key, block);
 				}
 				case "block_item" -> {
 					Block block = BuiltInRegistries.BLOCK.getValue(id);
 					ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, id);
-					BlockItem item = new BlockItem(block, new Item.Properties().setId(key).useBlockDescriptionPrefix());
+					Item.Properties properties = new Item.Properties().setId(key).useBlockDescriptionPrefix();
+					BlockItem item = holding.contains(block) ? new HoldingBlockItem(block, properties) : new BlockItem(block, properties);
 					Registry.register(BuiltInRegistries.ITEM, key, item);
 					item.registerBlocks(Item.BY_BLOCK, item);
 					copyComponents(key, item, e);
@@ -233,5 +241,17 @@ final class ContentRegistrar {
 			}
 		}
 		return null;
+	}
+
+	/** The item of a block that holds its items (format 10): as a shulker box's, it can't go inside another or a bundle. */
+	private static final class HoldingBlockItem extends BlockItem {
+		HoldingBlockItem(Block block, Item.Properties properties) {
+			super(block, properties);
+		}
+
+		@Override
+		public boolean canFitInsideContainerItems() {
+			return false;
+		}
 	}
 }

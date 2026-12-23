@@ -73,6 +73,16 @@ class SettingsTest {
 	}
 
 	@Test
+	void contentListReadsFormat10HoldsItems() {
+		ContentList list = ContentList.parse("""
+			{ "bundle_format": 10, "minecraft": "26.3", "vanilla_blocks": 1, "vanilla_states": 1, "vanilla_items": 1, "entries": [
+			  { "kind": "block", "id": "t:crate", "copy_of": "minecraft:stone", "looks_like": "minecraft:stone", "name": "Crate",
+			    "block": { "destroy_time": 1, "explosion_resistance": 6, "friction": 0.6, "requires_tool": true, "holds_items": true } }
+			] }""");
+		assertEquals(true, list.entries().get(0).block().holds_items());
+	}
+
+	@Test
 	void contentListReadsFormat9Immovable() {
 		ContentList list = ContentList.parse("""
 			{ "bundle_format": 9, "minecraft": "26.3", "vanilla_blocks": 1, "vanilla_states": 1, "vanilla_items": 1, "entries": [
