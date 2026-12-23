@@ -19,6 +19,8 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.AnimationState;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
@@ -27,6 +29,7 @@ import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 
 /**
@@ -36,6 +39,7 @@ import net.minecraft.world.level.Level;
 public final class WeldMobs {
 	private static final Map<EntityType<?>, AttributeSupplier> ATTRIBUTES = new HashMap<>();
 	private static final Map<EntityType<?>, List<ContentList.MobAnimation>> ANIMATIONS = new HashMap<>();
+	private static final Set<EntityType<?>> USED = new HashSet<>();
 	private static final CustomPacketPayload.Type<Handshake.Raw> PLAY = Handshake.type("play");
 
 	private WeldMobs() {}
@@ -77,6 +81,12 @@ public final class WeldMobs {
 				}
 			}
 			swung = swings;
+		}
+
+		/** As a used block: taken, so nothing in the hand is used too; the server sends the arm's swing if the mod did something. */
+		@Override
+		protected InteractionResult mobInteract(Player player, InteractionHand hand) {
+			return USED.contains(getType()) ? InteractionResult.CONSUME : super.mobInteract(player, hand);
 		}
 
 		/** The server says so ({@code play} and {@code stop_playing} in a mod). */
@@ -141,6 +151,9 @@ public final class WeldMobs {
 			ResourceKey<EntityType<?>> key = ResourceKey.create(Registries.ENTITY_TYPE, m.identifier());
 			EntityType<WeldMob> type = Registry.register(BuiltInRegistries.ENTITY_TYPE, key, builder.build(key));
 			ATTRIBUTES.put(type, supplier(m));
+			if (m.used()) {
+				USED.add(type);
+			}
 			if (m.animations() != null) {
 				ANIMATIONS.put(type, m.animations());
 			}

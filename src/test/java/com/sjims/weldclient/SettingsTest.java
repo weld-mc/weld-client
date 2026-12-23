@@ -2,8 +2,10 @@ package com.sjims.weldclient;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -224,6 +226,8 @@ class SettingsTest {
 		ContentList good = ContentList.parse(list.formatted(golem));
 		assertEquals(List.of(), good.mobProblems(attribute));
 		assertEquals(158, good.vanilla_entity_types());
+		assertFalse(good.mobs().getFirst().used());
+		assertTrue(ContentList.parse(list.formatted(golem.replace("\"kind\"", "\"used\": true, \"kind\""))).mobs().getFirst().used());
 		assertEquals(new ContentList.MobAttribute("minecraft:max_health", 60), good.mobs().getFirst().attributes().getFirst());
 
 		String wrong = String.join(",", golem, golem, golem.replace("t:golem", "minecraft:golem"), golem.replace("t:golem", "t:a").replace("creature", "animal"),

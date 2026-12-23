@@ -234,10 +234,10 @@ public record ContentList(
 
 	/**
 	 * A mod's mob (format 17), by number after vanilla's entity types: {@code kind} "creature" or "monster", sizes in blocks.
-	 * Without a {@code model} it's a box of its size.
+	 * Without a {@code model} it's a box of its size. {@code used}: a click on it runs the mod's code on the server.
 	 */
 	public record MobKind(String id, String kind, float width, float height, float eyes, boolean fire_immune, List<MobAttribute> attributes,
-		MobModel model, List<MobAnimation> animations) {
+		MobModel model, List<MobAnimation> animations, boolean used) {
 		Identifier identifier() {
 			return Identifier.parse(id);
 		}

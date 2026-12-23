@@ -59,6 +59,7 @@ public final class WeldClient implements ModInitializer {
 		Handshake.register();
 		ConnectionTarget.register();
 		HudOverlay.registerPayload();
+		WeldMobs.registerPayload();
 		Keys.registerPayload();
 		ClientParts.registerPayload();
 		try {
