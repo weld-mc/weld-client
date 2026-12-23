@@ -28,6 +28,7 @@ import net.minecraft.world.level.block.RedstoneLampBlock;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.level.material.PushReaction;
 
 /**
  * Registers a bundle's blocks and items at startup, in the server's order, so they get the server's
@@ -103,6 +104,10 @@ final class ContentRegistrar {
 					if (own != null) {
 						properties.strength(own.destroy_time(), own.explosion_resistance()).friction(own.friction());
 						((PropertiesAccessor) properties).weld$setRequiresCorrectToolForDrops(own.requires_tool());
+						// Format 9: the client works out piston moves itself, so it must know what won't move.
+						if (own.immovable()) {
+							properties.pushReaction(PushReaction.IMMOVEABLE);
+						}
 					}
 					// Format 3: its own light, else the copy's (copied above, per state).
 					ContentList.Light light = e.light();

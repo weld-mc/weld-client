@@ -2,6 +2,11 @@
 
 Weld Client's versions. Each step of Weld that changes Weld Client bumps the patch version and gets a `vX.Y.Z` tag.
 
+## 0.1.8
+
+- Bundle format 9: a modded block that keeps items or numbers can't be moved by pistons, as the server has it, so
+  a piston against one no longer shows it moving for a moment.
+
 ## 0.1.7
 
 - Bundle format 8: a modded block with a right-click hook (`on_used`) takes the click, as a crafting table does,

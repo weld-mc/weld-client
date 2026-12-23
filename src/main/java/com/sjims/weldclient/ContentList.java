@@ -33,7 +33,7 @@ public record ContentList(
 	 * can send (docs/design/phase2.md, "Bundle formats").
 	 */
 	public static final int MIN_BUNDLE_FORMAT = 1;
-	public static final int BUNDLE_FORMAT = 8;
+	public static final int BUNDLE_FORMAT = 9;
 	/** A tab's name longer than this is refused: a cap against a hostile list. */
 	static final int MAX_TAB_NAME = 64;
 	/** More entries than any real server needs: a cap against a hostile list. */
@@ -43,9 +43,11 @@ public record ContentList(
 	 * A block's own settings, as the server has them (format 2): the client predicts breaking and sliding
 	 * with these, so a copy of `copy_of`'s would break blocks the server refuses (ghost blocks). {@code used}
 	 * (format 8; absent: false): it has a mod's right-click hook, so the client takes the click as on a crafting
-	 * table instead of predicting the held block's placement.
+	 * table instead of predicting the held block's placement. {@code immovable} (format 9; absent: false): it keeps
+	 * items or numbers, so pistons can't move it.
 	 */
-	public record BlockSettings(float destroy_time, float explosion_resistance, float friction, boolean requires_tool, boolean used) {
+	public record BlockSettings(float destroy_time, float explosion_resistance, float friction, boolean requires_tool, boolean used,
+		boolean immovable) {
 		boolean usable() {
 			return Float.isFinite(destroy_time) && Float.isFinite(explosion_resistance) && Float.isFinite(friction);
 		}

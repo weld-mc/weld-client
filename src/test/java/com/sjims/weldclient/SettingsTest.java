@@ -69,6 +69,17 @@ class SettingsTest {
 			    "block": { "destroy_time": 1, "explosion_resistance": 6, "friction": 0.6, "requires_tool": true, "used": true } }
 			] }""");
 		assertEquals(true, list.entries().get(0).block().used());
+		assertEquals(false, list.entries().get(0).block().immovable(), "before format 9: absent, so false");
+	}
+
+	@Test
+	void contentListReadsFormat9Immovable() {
+		ContentList list = ContentList.parse("""
+			{ "bundle_format": 9, "minecraft": "26.3", "vanilla_blocks": 1, "vanilla_states": 1, "vanilla_items": 1, "entries": [
+			  { "kind": "block", "id": "t:chest", "copy_of": "minecraft:stone", "looks_like": "minecraft:stone", "name": "Chest",
+			    "block": { "destroy_time": 1, "explosion_resistance": 6, "friction": 0.6, "requires_tool": true, "used": true, "immovable": true } }
+			] }""");
+		assertEquals(true, list.entries().get(0).block().immovable());
 	}
 
 	/** Weld and Weld Client take the same components (bug A4): checked against Weld's source, when it's beside this repo. */
