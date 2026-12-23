@@ -14,10 +14,12 @@ import com.sjims.weldclient.mixin.RangedAttributeAccessor;
 import net.fabricmc.fabric.api.creativetab.v1.FabricCreativeModeTab;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.client.gui.screens.MenuScreens;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderers;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
@@ -27,6 +29,7 @@ import net.minecraft.world.effect.InstantaneousMobEffect;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectCategory;
 import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.RangedAttribute;
 import net.minecraft.world.item.alchemy.Potion;
@@ -36,6 +39,8 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.SpawnEggItem;
+import net.minecraft.world.item.component.TypedEntityData;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.DropExperienceBlock;
 import net.minecraft.world.level.block.RedstoneLampBlock;
@@ -62,11 +67,11 @@ final class ContentRegistrar {
 		RedstoneLampBlock.class, RedstoneLampBlock::new);
 
 	/** Vanilla's counts in this game, measured before anything is registered. */
-	record Counts(int blocks, int states, int items, int menus, int blockEntityTypes, int sounds, int particles, int attributes, int effects, int potions) {
+	record Counts(int blocks, int states, int items, int menus, int blockEntityTypes, int sounds, int particles, int attributes, int effects, int potions, int entityTypes) {
 		static Counts now() {
 			return new Counts(BuiltInRegistries.BLOCK.size(), Block.BLOCK_STATE_REGISTRY.size(), BuiltInRegistries.ITEM.size(),
 				BuiltInRegistries.MENU.size(), BuiltInRegistries.BLOCK_ENTITY_TYPE.size(), BuiltInRegistries.SOUND_EVENT.size(), BuiltInRegistries.PARTICLE_TYPE.size(), BuiltInRegistries.ATTRIBUTE.size(),
-				BuiltInRegistries.MOB_EFFECT.size(), BuiltInRegistries.POTION.size());
+				BuiltInRegistries.MOB_EFFECT.size(), BuiltInRegistries.POTION.size(), BuiltInRegistries.ENTITY_TYPE.size());
 		}
 	}
 
@@ -117,6 +122,11 @@ final class ContentRegistrar {
 		if (content.potions() != null && vanilla.potions() != content.vanilla_potions()) {
 			problems.add("the server counts " + content.vanilla_potions() + " vanilla potions, this game " + vanilla.potions()
 				+ " (another mod added some first?), so potions would be the wrong ones");
+		}
+		// Format 17: and for kinds of mobs.
+		if (content.mobs() != null && vanilla.entityTypes() != content.vanilla_entity_types()) {
+			problems.add("the server counts " + content.vanilla_entity_types() + " vanilla kinds of entity, this game " + vanilla.entityTypes()
+				+ " (another mod added some first?), so mobs would be the wrong ones");
 		}
 		for (ContentList.Entry e : content.blocks()) {
 			Block source = BuiltInRegistries.BLOCK.getValue(Identifier.parse(e.copy_of()));
@@ -213,6 +223,10 @@ final class ContentRegistrar {
 				Registry.register(BuiltInRegistries.POTION, p.identifier(), new Potion(p.name(), gives));
 			}
 		}
+		// Format 17: after the attributes they start with, and before the items, as their eggs name them.
+		if (content.mobs() != null) {
+			WeldMobs.register(content.mobs());
+		}
 		// Blocks whose item holds what was in them: their items come later in the list.
 		Set<Block> holding = new HashSet<>();
 		for (ContentList.Entry e : content.entries()) {
@@ -269,6 +283,16 @@ final class ContentRegistrar {
 					Item item = new Item(new Item.Properties().setId(key));
 					Registry.register(BuiltInRegistries.ITEM, key, item);
 					copyComponents(key, item, e);
+				}
+				case "spawn_egg" -> {
+					ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, id);
+					EntityType<?> mob = BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse(e.mob()));
+					Item item = new SpawnEggItem(new Item.Properties().setId(key));
+					Registry.register(BuiltInRegistries.ITEM, key, item);
+					copyComponents(key, item, e);
+					// After the copy's, which names the copy's own mob.
+					BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.add(key,
+						(builder, provider, k) -> builder.set(DataComponents.ENTITY_DATA, TypedEntityData.of(mob, new CompoundTag())));
 				}
 				default -> throw new IllegalStateException("unknown kind " + e.kind());
 			}
@@ -423,6 +447,16 @@ final class ContentRegistrar {
 					return p.id() + " has potion id " + actual + ", the server's is " + potion;
 				}
 				potion++;
+			}
+		}
+		if (content.mobs() != null) {
+			int type = content.vanilla_entity_types();
+			for (ContentList.MobKind m : content.mobs()) {
+				int actual = BuiltInRegistries.ENTITY_TYPE.getId(BuiltInRegistries.ENTITY_TYPE.getValue(m.identifier()));
+				if (actual != type) {
+					return m.id() + " has entity type id " + actual + ", the server's is " + type;
+				}
+				type++;
 			}
 		}
 		if (content.menus() != null) {

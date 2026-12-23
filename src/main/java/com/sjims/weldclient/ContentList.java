@@ -29,7 +29,8 @@ public record ContentList(
 	int vanilla_block_entity_types, int vanilla_sound_events, List<Sound> sounds,
 	int vanilla_particle_types, List<ParticleKind> particles,
 	int vanilla_attributes, List<AttributeKind> attributes, List<AttributeRange> attribute_ranges,
-	int vanilla_effects, List<EffectKind> effects, int vanilla_potions, List<PotionKind> potions) {
+	int vanilla_effects, List<EffectKind> effects, int vanilla_potions, List<PotionKind> potions,
+	int vanilla_entity_types, List<MobKind> mobs) {
 
 	/**
 	 * The bundle formats this Weld Client reads: every one from {@code MIN_BUNDLE_FORMAT} to
@@ -39,7 +40,7 @@ public record ContentList(
 	 * can send (docs/design/phase2.md, "Bundle formats").
 	 */
 	public static final int MIN_BUNDLE_FORMAT = 1;
-	public static final int BUNDLE_FORMAT = 16;
+	public static final int BUNDLE_FORMAT = 17;
 	/** A tab's name longer than this is refused: a cap against a hostile list. */
 	static final int MAX_TAB_NAME = 64;
 	/** More entries than any real server needs: a cap against a hostile list. */
@@ -142,6 +143,32 @@ public record ContentList(
 			return Identifier.parse(id);
 		}
 	}
+
+	/** What a mob starts with (format 17). */
+	public record MobAttribute(String id, double value) {}
+
+	/** A mod's mob (format 17), by number after vanilla's entity types: {@code kind} "creature" or "monster", sizes in blocks. */
+	public record MobKind(String id, String kind, float width, float height, float eyes, boolean fire_immune, List<MobAttribute> attributes) {
+		Identifier identifier() {
+			return Identifier.parse(id);
+		}
+
+		boolean usable(Predicate<String> knownAttribute) {
+			Set<Identifier> names = new HashSet<>();
+			return MOB_KINDS.contains(kind) && size(width) && size(height) && eyes >= 0 && eyes <= MAX_MOB_SIZE
+				&& attributes != null && attributes.size() <= MAX_ATTRIBUTES
+				&& attributes.stream().allMatch(a -> a != null && a.id() != null && knownAttribute.test(a.id()) && Double.isFinite(a.value())
+					&& names.add(Identifier.parse(a.id())));
+		}
+
+		private static boolean size(float blocks) {
+			return blocks > 0 && blocks <= MAX_MOB_SIZE;
+		}
+	}
+
+	static final List<String> MOB_KINDS = List.of("creature", "monster");
+	/** Caps against a hostile list, as the server's (mobs.rs). */
+	static final int MAX_MOBS = 4096, MAX_MOB_SIZE = 32;
 
 	/** The most effects and potions, and what one of them changes or gives. */
 	static final int MAX_EFFECTS = 4096;
@@ -273,15 +300,16 @@ public record ContentList(
 	 * @param components format 3: an item's components beyond its copy's, by id, each in vanilla's network
 	 *                   form as base64 ({@code null}: removed)
 	 * @param light      format 3: a block's own light
+	 * @param mob        format 17: whom a "spawn_egg" makes, a mob of the list
 	 */
 	public record Entry(String kind, String id, String copy_of, String looks_like, String name, BlockSettings block,
-		Map<String, String> components, Light light) {
+		Map<String, String> components, Light light, String mob) {
 		boolean isBlock() {
 			return kind.equals("block");
 		}
 
 		boolean isItem() {
-			return kind.equals("item") || kind.equals("block_item");
+			return kind.equals("item") || kind.equals("block_item") || kind.equals("spawn_egg");
 		}
 
 		Identifier identifier() {
@@ -366,7 +394,7 @@ public record ContentList(
 						problems.add(e.id() + ": a block with item components");
 					}
 				}
-				case "item", "block_item" -> {
+				case "item", "block_item", "spawn_egg" -> {
 					if (!items.add(e.id())) {
 						problems.add(e.id() + ": listed twice");
 					}
@@ -385,6 +413,9 @@ public record ContentList(
 					if (e.light() != null) {
 						problems.add(e.id() + ": an item with light");
 					}
+					if (e.kind().equals("spawn_egg") && (mobs == null || mobs.stream().noneMatch(m -> m != null && m.id() != null && m.id().equals(e.mob())))) {
+						problems.add(e.id() + ": the egg of a mob that isn't listed");
+					}
 				}
 				default -> problems.add(e.id() + ": unknown kind " + e.kind());
 			}
@@ -399,6 +430,7 @@ public record ContentList(
 			return id != null && BuiltInRegistries.ATTRIBUTE.getValue(id) instanceof RangedAttribute a ? a.getDefaultValue() : null;
 		}));
 		problems.addAll(effectProblems(name -> vanillaHas(BuiltInRegistries.ATTRIBUTE, name), name -> vanillaHas(BuiltInRegistries.MOB_EFFECT, name)));
+		problems.addAll(mobProblems(name -> vanillaHas(BuiltInRegistries.ATTRIBUTE, name)));
 		if (menus != null) {
 			problems.addAll(menuProblems(bundle_format, menus, items));
 		}
@@ -526,6 +558,36 @@ public record ContentList(
 			} else if (p.name() == null || p.name().isEmpty() || p.name().length() > 256 || p.effects() == null || p.effects().size() > MAX_GIVEN
 				|| !p.effects().stream().allMatch(g -> g != null && g.usable(name -> known.contains(name) || vanillaEffect.test(name)))) {
 				problems.add("potion " + p.id() + ": a name or effect this game can't use");
+			}
+		}
+		return problems;
+	}
+
+	/** Mobs (format 17): each a mod's own name, once; their attributes are vanilla's or listed. */
+	List<String> mobProblems(Predicate<String> vanillaAttribute) {
+		List<String> problems = new ArrayList<>();
+		if (mobs == null) {
+			return problems;
+		}
+		if (bundle_format < 17) {
+			problems.add("mobs in a format " + bundle_format + " bundle");
+		}
+		if (mobs.size() > MAX_MOBS) {
+			problems.add("it has more than " + MAX_MOBS + " mobs");
+			return problems;
+		}
+		Set<String> own = new HashSet<>();
+		if (attributes != null) {
+			attributes.stream().filter(a -> a != null && a.id() != null).forEach(a -> own.add(a.id()));
+		}
+		Set<String> names = new HashSet<>();
+		for (MobKind m : mobs) {
+			if (notOwn(m == null ? null : m.id())) {
+				problems.add((m == null ? "a mob" : "mob " + m.id()) + ": not a mod's own name");
+			} else if (!names.add(m.id())) {
+				problems.add("mob " + m.id() + ": listed twice");
+			} else if (!m.usable(name -> own.contains(name) || vanillaAttribute.test(name))) {
+				problems.add("mob " + m.id() + ": a kind, size or attribute this game can't use");
 			}
 		}
 		return problems;

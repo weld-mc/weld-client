@@ -212,6 +212,28 @@ class SettingsTest {
 	}
 
 	@Test
+	void contentListReadsFormat17Mobs() {
+		String list = """
+			{ "bundle_format": 17, "minecraft": "26.3", "vanilla_blocks": 1, "vanilla_states": 1, "vanilla_items": 1,
+			  "vanilla_attributes": 35, "attributes": [{ "id": "t:luck", "default": 0, "min": 0, "max": 10 }],
+			  "vanilla_entity_types": 158, "mobs": [%s], "entries": [] }""";
+		String golem = """
+			{ "id": "t:golem", "kind": "creature", "width": 1.4, "height": 2.7, "eyes": 2.3, "fire_immune": true,
+			  "attributes": [{ "id": "minecraft:max_health", "value": 60.0 }, { "id": "t:luck", "value": 1.0 }] }""";
+		java.util.function.Predicate<String> attribute = "minecraft:max_health"::equals;
+		ContentList good = ContentList.parse(list.formatted(golem));
+		assertEquals(List.of(), good.mobProblems(attribute));
+		assertEquals(158, good.vanilla_entity_types());
+		assertEquals(new ContentList.MobAttribute("minecraft:max_health", 60), good.mobs().getFirst().attributes().getFirst());
+
+		String wrong = String.join(",", golem, golem, golem.replace("t:golem", "minecraft:golem"), golem.replace("t:golem", "t:a").replace("creature", "animal"),
+			golem.replace("t:golem", "t:b").replace("1.4", "0"), golem.replace("t:golem", "t:c").replace("t:luck", "t:lukc"),
+			golem.replace("t:golem", "t:d").replace("t:luck", "minecraft:max_health"));
+		assertEquals(6, ContentList.parse(list.formatted(wrong)).mobProblems(attribute).size());
+		assertEquals(1, ContentList.parse(list.replace("\"bundle_format\": 17", "\"bundle_format\": 16").formatted(golem)).mobProblems(attribute).size());
+	}
+
+	@Test
 	void contentListReadsFormat9Immovable() {
 		ContentList list = ContentList.parse("""
 			{ "bundle_format": 9, "minecraft": "26.3", "vanilla_blocks": 1, "vanilla_states": 1, "vanilla_items": 1, "entries": [

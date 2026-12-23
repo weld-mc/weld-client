@@ -163,6 +163,9 @@ final class ContentPack implements PackResources {
 		Set<String> namespaces = new HashSet<>();
 		if (type == PackType.CLIENT_RESOURCES) {
 			content.entries().forEach(e -> namespaces.add(e.identifier().getNamespace()));
+			// A mod with only sounds, effects or mobs has just its files.
+			zip.stream().map(ZipEntry::getName).filter(name -> name.startsWith("assets/") && name.indexOf('/', "assets/".length()) > 0)
+				.forEach(name -> namespaces.add(idOf(name).getNamespace()));
 			// A mod with only keys still names them (format 6).
 			if (content.keys() != null) {
 				content.keys().forEach(k -> namespaces.add(Identifier.parse(k.id()).getNamespace()));
@@ -205,7 +208,7 @@ final class ContentPack implements PackResources {
 			}
 			switch (e.kind()) {
 				case "block" -> names.put("block." + namespace + "." + id.getPath(), e.name());
-				case "item" -> names.put("item." + namespace + "." + id.getPath(), e.name());
+				case "item", "spawn_egg" -> names.put("item." + namespace + "." + id.getPath(), e.name());
 				default -> {}
 			}
 		}

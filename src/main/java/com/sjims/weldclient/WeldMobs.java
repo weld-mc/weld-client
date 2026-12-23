@@ -1,0 +1,92 @@
+package com.sjims.weldclient;
+
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
+import net.minecraft.core.Holder;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.MobCategory;
+import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.ai.attributes.Attribute;
+import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
+import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.level.Level;
+
+/**
+ * Mods' mobs (format 17): an entity type each, by number after vanilla's, with the server's size and attributes. What a
+ * mob does runs on the server; this game only moves and draws it.
+ */
+public final class WeldMobs {
+	private static final Map<EntityType<?>, AttributeSupplier> ATTRIBUTES = new HashMap<>();
+
+	private WeldMobs() {}
+
+	/** A mod's mob. Its goals are the server's, so it has none here. */
+	static class WeldMob extends PathfinderMob {
+		WeldMob(EntityType<? extends WeldMob> type, Level level) {
+			super(type, level);
+		}
+	}
+
+	/** One of kind "monster": the game then offers no lead for it. */
+	static final class WeldMonster extends WeldMob implements Enemy {
+		WeldMonster(EntityType<? extends WeldMob> type, Level level) {
+			super(type, level);
+		}
+	}
+
+	/** The attributes a mod's mob starts with, or null for any other type ({@code DefaultAttributesMixin}). */
+	public static AttributeSupplier attributes(EntityType<?> type) {
+		return ATTRIBUTES.get(type);
+	}
+
+	/** Registers them in order; call after the attributes and before the items (their eggs). */
+	static void register(List<ContentList.MobKind> mobs) {
+		for (ContentList.MobKind m : mobs) {
+			boolean monster = m.kind().equals("monster");
+			// Not saved: only a server's world has them, and the game would look for their upgrade rules.
+			EntityType.Builder<WeldMob> builder = EntityType.Builder
+				.<WeldMob>of(monster ? WeldMonster::new : WeldMob::new, monster ? MobCategory.MONSTER : MobCategory.CREATURE)
+				.sized(m.width(), m.height()).eyeHeight(m.eyes()).noLootTable().noSave();
+			if (m.fire_immune()) {
+				builder.fireImmune();
+			}
+			if (monster) {
+				builder.notInPeaceful();
+			}
+			ResourceKey<EntityType<?>> key = ResourceKey.create(Registries.ENTITY_TYPE, m.identifier());
+			EntityType<WeldMob> type = Registry.register(BuiltInRegistries.ENTITY_TYPE, key, builder.build(key));
+			ATTRIBUTES.put(type, supplier(m));
+			EntityRendererRegistry.register(type, context -> new WeldMobRenderer(context, m));
+		}
+	}
+
+	/** The server's list; what it leaves out of the ones every mob needs is as vanilla's. */
+	private static AttributeSupplier supplier(ContentList.MobKind m) {
+		AttributeSupplier.Builder builder = new AttributeSupplier.Builder();
+		Set<Attribute> given = new HashSet<>();
+		for (ContentList.MobAttribute a : m.attributes()) {
+			Attribute attribute = BuiltInRegistries.ATTRIBUTE.getValue(Identifier.parse(a.id()));
+			given.add(attribute);
+			builder.add(BuiltInRegistries.ATTRIBUTE.wrapAsHolder(attribute), a.value());
+		}
+		AttributeSupplier usual = Mob.createMobAttributes().build();
+		for (Attribute attribute : BuiltInRegistries.ATTRIBUTE) {
+			Holder<Attribute> holder = BuiltInRegistries.ATTRIBUTE.wrapAsHolder(attribute);
+			if (!given.contains(attribute) && usual.hasAttribute(holder)) {
+				builder.add(holder, usual.getBaseValue(holder));
+			}
+		}
+		return builder.build();
+	}
+}
