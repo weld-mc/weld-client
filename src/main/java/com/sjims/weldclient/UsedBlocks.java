@@ -15,7 +15,20 @@ import net.minecraft.world.level.block.Block;
 public final class UsedBlocks {
 	private static final Set<Block> USED = Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
 
+	/** Vanilla blocks a mod keeps something in (format 20): as any block with a block entity, pistons leave them. */
+	private static final Set<Block> KEPT = Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+
 	private UsedBlocks() {}
+
+	static void keep(Block block) {
+		KEPT.add(block);
+		USED.add(block);
+	}
+
+	/** Whether {@code block} is vanilla's, and a mod keeps something in it. */
+	public static boolean keeps(Block block) {
+		return KEPT.contains(block);
+	}
 
 	static void add(Block block) {
 		USED.add(block);

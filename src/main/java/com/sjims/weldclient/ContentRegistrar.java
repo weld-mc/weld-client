@@ -221,6 +221,9 @@ final class ContentRegistrar {
 		if (content.mobs() != null) {
 			WeldMobs.register(content.mobs());
 		}
+		if (content.vanilla_kept() != null) {
+			content.vanilla_kept().forEach(id -> UsedBlocks.keep(BuiltInRegistries.BLOCK.getValue(Identifier.parse(id))));
+		}
 		// Blocks whose item holds what was in them: their items come later in the list.
 		Set<Block> holding = new HashSet<>();
 		for (ContentList.Entry e : content.entries()) {
@@ -255,7 +258,7 @@ final class ContentRegistrar {
 						properties.lightLevel(state -> Settings.light(light, name -> valueName(state, name)));
 					}
 					// Format 20: states and a shape of its own.
-					Block block = e.own() != null ? OwnBlock.make(e.own(), properties, shows(own)) : shows(own) ? ShownItems.block(source.getClass(), properties) : BlockCopies.make(source, properties);
+					Block block = e.own() != null ? OwnBlock.make(e.own(), properties, shows(own)) : shows(own) ? ShownItems.block(source.getClass(), properties) : BlockCopies.make(source, properties, id);
 					if (shows(own)) {
 						ShownItems.add(block, own.shows());
 					}
@@ -287,7 +290,7 @@ final class ContentRegistrar {
 					Item.Properties properties = new Item.Properties().setId(key);
 					// Seeds and the like: named after itself, not after its block.
 					Block placed = e.places() == null ? null : BuiltInRegistries.BLOCK.getValue(Identifier.parse(e.places()));
-					Item item = placed == null ? new Item(properties) : new BlockItem(placed, properties.useItemDescriptionPrefix());
+					Item item = e.holds_items() ? new HoldingItem(properties) : placed == null ? new Item(properties) : new BlockItem(placed, properties.useItemDescriptionPrefix());
 					Registry.register(BuiltInRegistries.ITEM, key, item);
 					if (e.thrown()) {
 						ThrownItems.add(item);
@@ -483,6 +486,18 @@ final class ContentRegistrar {
 			}
 		}
 		return null;
+	}
+
+	/** An item that holds an inventory (format 20), as a shulker box's. */
+	private static final class HoldingItem extends Item {
+		HoldingItem(Item.Properties properties) {
+			super(properties);
+		}
+
+		@Override
+		public boolean canFitInsideContainerItems() {
+			return false;
+		}
 	}
 
 	/** The item of a block that holds its items (format 10): as a shulker box's, it can't go inside another or a bundle. */

@@ -30,7 +30,7 @@ public record ContentList(
 	int vanilla_particle_types, List<ParticleKind> particles,
 	int vanilla_attributes, List<AttributeKind> attributes, List<AttributeRange> attribute_ranges,
 	int vanilla_effects, List<EffectKind> effects, int vanilla_potions, List<PotionKind> potions,
-	int vanilla_entity_types, List<MobKind> mobs, Worn worn) {
+	int vanilla_entity_types, List<MobKind> mobs, Worn worn, List<String> vanilla_kept) {
 
 	/**
 	 * The bundle formats this Weld Client reads: every one from {@code MIN_BUNDLE_FORMAT} to
@@ -368,8 +368,28 @@ public record ContentList(
 	 */
 	public record WornSlot(String name, String display, String icon, int count, String tag) {}
 
-	/** An item that goes in a slot, and what it does there. */
-	public record WornItem(String item, String slot, boolean only_one, boolean glides, List<WornModifier> modifiers, List<WornEffect> effects) {}
+	/**
+	 * An item that goes in a slot, and what it does there.
+	 *
+	 * @param drawn format 20: where it's drawn on who wears it (absent: nowhere)
+	 * @param wings format 20: the equipment asset it's drawn as, folded or spread as an elytra
+	 */
+	public record WornItem(String item, String slot, boolean only_one, boolean glides, List<WornModifier> modifiers, List<WornEffect> effects,
+		List<Drawn> drawn, String wings) {}
+
+	/**
+	 * An item's model on a part of the body.
+	 *
+	 * @param part   "head", "torso", "right_arm", "left_arm", "right_leg" or "left_leg"
+	 * @param x      from the part's joint, in blocks: to the player's right, {@code y} up, {@code z} forward
+	 * @param turned degrees around its own x, y and z
+	 */
+	public record Drawn(String part, float x, float y, float z, float size, float[] turned) {
+		boolean usable() {
+			return part != null && turned != null && turned.length == 3 && Float.isFinite(x) && Float.isFinite(y) && Float.isFinite(z)
+				&& Float.isFinite(size) && size > 0 && size <= 4 && Float.isFinite(turned[0]) && Float.isFinite(turned[1]) && Float.isFinite(turned[2]);
+		}
+	}
 
 	/** @param how "add_value", "add_multiplied_base" or "add_multiplied_total" */
 	public record WornModifier(String attribute, String how, double amount) {
@@ -444,9 +464,10 @@ public record ContentList(
 	 * @param mob        format 17: whom a "spawn_egg" makes, a mob of the list
 	 * @param places     format 20: the block an "item" places that isn't named after it, one listed before it
 	 * @param thrown     format 20: a right-click throws it, on the server
+	 * @param holds_items format 20: an "item" that holds an inventory, so it can't go inside another such, a shulker box or a bundle
 	 */
 	public record Entry(String kind, String id, String copy_of, String looks_like, String name, BlockSettings block,
-		Map<String, String> components, Light light, String mob, OwnBlock.Own own, String places, boolean thrown) {
+		Map<String, String> components, Light light, String mob, OwnBlock.Own own, String places, boolean thrown, boolean holds_items) {
 		boolean isBlock() {
 			return kind.equals("block");
 		}
@@ -500,6 +521,15 @@ public record ContentList(
 		if (entries.size() > MAX_ENTRIES) {
 			problems.add("it has " + entries.size() + " entries, more than " + MAX_ENTRIES);
 			return problems;
+		}
+		// Before anything is registered, so only vanilla's are known.
+		if (vanilla_kept != null) {
+			for (String id : vanilla_kept) {
+				Identifier key = id == null ? null : Identifier.tryParse(id);
+				if (key == null || !BuiltInRegistries.BLOCK.containsKey(key)) {
+					problems.add("it keeps something in \"" + id + "\", which is no block here");
+				}
+			}
 		}
 		Set<String> blocks = new HashSet<>();
 		Set<String> items = new HashSet<>();

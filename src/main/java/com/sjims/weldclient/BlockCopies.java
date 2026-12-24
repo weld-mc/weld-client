@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.DoubleHighBlockItem;
 import net.minecraft.world.item.Item;
@@ -18,7 +19,9 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.FlowerPotBlock;
 import net.minecraft.world.level.block.InfestedBlock;
+import net.minecraft.world.level.block.SignBlock;
 import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.block.state.properties.WoodType;
 
 /**
  * Makes a block of the same kind as a vanilla one (Weld's step9l.md, F2): stairs from stairs, a door from a door. What a class's
@@ -41,6 +44,9 @@ public final class BlockCopies {
 
 	/** The item that places a copy of {@code source}: a door's puts down both halves, a lily pad's goes on water. */
 	static BlockItem item(Block source, Block copy, Item.Properties properties) {
+		if (source instanceof SignBlock) {
+			return Signs.item(copy, properties);
+		}
 		Item own = source.asItem();
 		if (own.getClass() == DoubleHighBlockItem.class) {
 			return new DoubleHighBlockItem(copy, properties);
@@ -68,7 +74,7 @@ public final class BlockCopies {
 
 	/** Why a block like {@code source} can't be made; null when it can. */
 	static String problem(Block source) {
-		if (source instanceof EntityBlock) {
+		if (source instanceof EntityBlock && !(source instanceof SignBlock)) {
 			return "it holds something of its own (a block entity)";
 		}
 		// These put themselves in a table of the game, in place of vanilla's own.
@@ -85,6 +91,23 @@ public final class BlockCopies {
 			throw new IllegalStateException(problem(source));
 		}
 		return r.make(properties);
+	}
+
+	/** As {@link #make(Block, BlockBehaviour.Properties)}, for a block of this name: a sign goes by it. */
+	static Block make(Block source, BlockBehaviour.Properties properties, Identifier id) {
+		Recipe r = source instanceof SignBlock ? recipe(source) : null;
+		if (r == null) {
+			return make(source, properties);
+		}
+		Object[] args = r.args().clone();
+		for (int i = 0; i < args.length; i++) {
+			if (args[i] instanceof WoodType wood) {
+				args[i] = Signs.type(id, wood);
+			}
+		}
+		Block sign = new Recipe(r.constructor(), args).make(properties);
+		Signs.add(sign);
+		return sign;
 	}
 
 	/** The constructor that takes the most of what the block has, all of it known; null when none is. */

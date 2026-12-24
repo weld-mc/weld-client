@@ -23,6 +23,8 @@ import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.EntityBlock;
+import net.minecraft.world.level.block.SignBlock;
+import net.minecraft.world.level.block.entity.BlockEntityTypes;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
 import org.junit.jupiter.api.BeforeAll;
@@ -68,11 +70,26 @@ class BlockCopiesTest {
 			}
 		}
 		assertEquals(List.of(), differs);
-		assertEquals(1022, made);
+		assertEquals(1074, made);
 		// Weld's server refuses the same ones at its start (weld_api's `block_kinds.rs`): both lists change together.
 		refused.values().forEach(names -> names.removeIf(n -> BuiltInRegistries.BLOCK.getValue(Identifier.withDefaultNamespace(n)) instanceof EntityBlock));
 		refused.values().removeIf(TreeSet::isEmpty);
 		assertEquals(Set.of("AmethystClusterBlock", "AttachedStemBlock", "CandleCakeBlock", "FlowerPotBlock", "InfestedBlock", "InfestedRotatedPillarBlock", "StemBlock"), refused.keySet());
+	}
+
+	/** A mod's sign has a wood type of its own, and vanilla's block entity goes with it. */
+	@Test
+	void aSignIsOfItsOwnWood() {
+		for (String end : List.of("sign", "wall_sign", "hanging_sign", "wall_hanging_sign")) {
+			Identifier id = Identifier.fromNamespaceAndPath("gems", "ruby_" + end);
+			Block source = BuiltInRegistries.BLOCK.getValue(Identifier.withDefaultNamespace("cherry_" + end));
+			Block copy = BlockCopies.make(source, BlockBehaviour.Properties.ofFullCopy(source).setId(ResourceKey.create(Registries.BLOCK, id)), id);
+			assertEquals("gems:ruby", SignBlock.getWoodType(copy).name());
+			boolean hangs = end.contains("hanging");
+			assertEquals(!hangs, Signs.accepts(BlockEntityTypes.SIGN, copy));
+			assertEquals(hangs, Signs.accepts(BlockEntityTypes.HANGING_SIGN, copy));
+			assertEquals(false, Signs.accepts(BlockEntityTypes.SIGN, source));
+		}
 	}
 
 	private static String difference(Block a, Block b) throws Exception {

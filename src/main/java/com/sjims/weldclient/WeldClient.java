@@ -62,6 +62,7 @@ public final class WeldClient implements ModInitializer {
 		WeldMobs.registerPayload();
 		Keys.registerPayload();
 		WornThings.registerPayload();
+		Seen.registerPayload();
 		ClientParts.registerPayload();
 		try {
 			store = new BundleStore(FabricLoader.getInstance().getConfigDir().resolve("weld-client"));
@@ -91,6 +92,7 @@ public final class WeldClient implements ModInitializer {
 			}
 			HudOverlay.register(content);
 			WornThings.register(content);
+			Seen.register();
 			Keys.register(content, FabricLoader.getInstance().getConfigDir().resolve("weld-client"));
 			started = new Started(hash, store.path(hash), content);
 			ClientCode.load(started, store);
