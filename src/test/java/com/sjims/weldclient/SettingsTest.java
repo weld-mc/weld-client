@@ -230,11 +230,23 @@ class SettingsTest {
 		assertTrue(ContentList.parse(list.formatted(golem.replace("\"kind\"", "\"used\": true, \"kind\""))).mobs().getFirst().used());
 		assertEquals(new ContentList.MobAttribute("minecraft:max_health", 60), good.mobs().getFirst().attributes().getFirst());
 
-		String wrong = String.join(",", golem, golem, golem.replace("t:golem", "minecraft:golem"), golem.replace("t:golem", "t:a").replace("creature", "animal"),
+		String wrong = String.join(",", golem, golem, golem.replace("t:golem", "minecraft:golem"), golem.replace("t:golem", "t:a").replace("creature", "plant"),
 			golem.replace("t:golem", "t:b").replace("1.4", "0"), golem.replace("t:golem", "t:c").replace("t:luck", "t:lukc"),
 			golem.replace("t:golem", "t:d").replace("t:luck", "minecraft:max_health"));
 		assertEquals(6, ContentList.parse(list.formatted(wrong)).mobProblems(attribute).size());
 		assertEquals(1, ContentList.parse(list.replace("\"bundle_format\": 17", "\"bundle_format\": 16").formatted(golem)).mobProblems(attribute).size());
+	}
+
+	@Test
+	void onlyAnimalsEat() {
+		String list = """
+			{ "bundle_format": 17, "minecraft": "26.3", "entries": [], "mobs": [{ "id": "t:beetle", "kind": "%s", "width": 1, "height": 1,
+			  "eyes": 1, "attributes": [], "food": [%s] }] }""";
+		ContentList good = ContentList.parse(list.formatted("animal", "\"t:berry\", \"minecraft:wheat\""));
+		assertEquals(List.of(), good.mobProblems(name -> false));
+		assertEquals(List.of("t:berry", "minecraft:wheat"), good.mobs().getFirst().food());
+		assertEquals(1, ContentList.parse(list.formatted("creature", "\"t:berry\"")).mobProblems(name -> false).size());
+		assertEquals(1, ContentList.parse(list.formatted("animal", "\"No Name\"")).mobProblems(name -> false).size());
 	}
 
 	@Test

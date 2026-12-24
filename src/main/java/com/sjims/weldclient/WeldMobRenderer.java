@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.mojang.blaze3d.vertex.PoseStack;
 import org.joml.Vector3f;
 
 import net.minecraft.client.animation.AnimationChannel;
@@ -25,12 +26,13 @@ import net.minecraft.client.renderer.entity.MobRenderer;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.AnimationState;
+import net.minecraft.world.entity.Mob;
 
 /**
  * Draws a mod's mob (format 17) with {@code textures/entity/<name>.png}: the parts the server sent, or a plain box of its size.
  * A part named {@code head} turns to where the mob looks, and its animations play on top of each other.
  */
-final class WeldMobRenderer extends MobRenderer<WeldMobs.WeldMob, WeldMobRenderer.State, WeldMobRenderer.Model> {
+final class WeldMobRenderer extends MobRenderer<Mob, WeldMobRenderer.State, WeldMobRenderer.Model> {
 	/** Where the ground is in a model: its up is down, and it starts a block and a half up. */
 	private static final float GROUND = 24;
 
@@ -147,14 +149,23 @@ final class WeldMobRenderer extends MobRenderer<WeldMobs.WeldMob, WeldMobRendere
 	}
 
 	@Override
-	public void extractRenderState(WeldMobs.WeldMob mob, State state, float partialTicks) {
+	public void extractRenderState(Mob mob, State state, float partialTicks) {
 		super.extractRenderState(mob, state, partialTicks);
-		if (state.playing.length != mob.playing.length) {
-			state.playing = new AnimationState[mob.playing.length];
+		AnimationState[] playing = ((WeldMobs.Moving) mob).moves().playing;
+		if (state.playing.length != playing.length) {
+			state.playing = new AnimationState[playing.length];
 			Arrays.setAll(state.playing, i -> new AnimationState());
 		}
 		for (int i = 0; i < state.playing.length; i++) {
-			state.playing[i].copyFrom(mob.playing[i]);
+			state.playing[i].copyFrom(playing[i]);
+		}
+	}
+
+	/** A young animal is the same model, as small as its body. */
+	@Override
+	protected void scale(State state, PoseStack pose) {
+		if (state.isBaby) {
+			pose.scale(state.ageScale, state.ageScale, state.ageScale);
 		}
 	}
 

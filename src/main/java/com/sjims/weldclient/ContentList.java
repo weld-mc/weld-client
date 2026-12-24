@@ -233,11 +233,12 @@ public record ContentList(
 	static final List<String> CHANNELS = List.of("rotation", "position", "scale");
 
 	/**
-	 * A mod's mob (format 17), by number after vanilla's entity types: {@code kind} "creature" or "monster", sizes in blocks.
+	 * A mod's mob (format 17), by number after vanilla's entity types: {@code kind} "creature", "animal" or "monster", sizes in blocks.
 	 * Without a {@code model} it's a box of its size. {@code used}: a click on it runs the mod's code on the server.
+	 * {@code food}: the items an animal eats.
 	 */
 	public record MobKind(String id, String kind, float width, float height, float eyes, boolean fire_immune, List<MobAttribute> attributes,
-		MobModel model, List<MobAnimation> animations, boolean used) {
+		MobModel model, List<MobAnimation> animations, boolean used, List<String> food) {
 		Identifier identifier() {
 			return Identifier.parse(id);
 		}
@@ -245,7 +246,7 @@ public record ContentList(
 		boolean usable(Predicate<String> knownAttribute) {
 			Set<Identifier> names = new HashSet<>();
 			return MOB_KINDS.contains(kind) && size(width) && size(height) && eyes >= 0 && eyes <= MAX_MOB_SIZE
-				&& (model == null || model.usable()) && animationsUsable() && attributes != null && attributes.size() <= MAX_ATTRIBUTES
+				&& (model == null || model.usable()) && animationsUsable() && foodUsable() && attributes != null && attributes.size() <= MAX_ATTRIBUTES
 				&& attributes.stream().allMatch(a -> a != null && a.id() != null && knownAttribute.test(a.id()) && Double.isFinite(a.value())
 					&& names.add(Identifier.parse(a.id())));
 		}
@@ -255,14 +256,18 @@ public record ContentList(
 			return animations == null || (model != null && animations.size() <= MAX_ANIMATIONS && animations.stream().allMatch(a -> a != null && a.usable(model)));
 		}
 
+		private boolean foodUsable() {
+			return food == null || (kind.equals("animal") && food.size() <= MAX_FOOD && food.stream().allMatch(f -> f != null && Identifier.tryParse(f) != null));
+		}
+
 		private static boolean size(float blocks) {
 			return blocks > 0 && blocks <= MAX_MOB_SIZE;
 		}
 	}
 
-	static final List<String> MOB_KINDS = List.of("creature", "monster");
+	static final List<String> MOB_KINDS = List.of("creature", "animal", "monster");
 	/** Caps against a hostile list, as the server's (mobs.rs). */
-	static final int MAX_MOBS = 4096, MAX_MOB_SIZE = 32, MAX_PARTS = 512, MAX_BOXES = 2048, MAX_PIXELS = 4096, MAX_ANIMATIONS = 128, MAX_KEYFRAMES = 8192, MAX_SECONDS = 600;
+	static final int MAX_FOOD = 4096, MAX_MOBS = 4096, MAX_MOB_SIZE = 32, MAX_PARTS = 512, MAX_BOXES = 2048, MAX_PIXELS = 4096, MAX_ANIMATIONS = 128, MAX_KEYFRAMES = 8192, MAX_SECONDS = 600;
 
 	/** The most effects and potions, and what one of them changes or gives. */
 	static final int MAX_EFFECTS = 4096;

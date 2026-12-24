@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import io.netty.buffer.Unpooled;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
@@ -21,6 +22,8 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.AgeableMob;
 import net.minecraft.world.entity.AnimationState;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
@@ -28,8 +31,11 @@ import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
+import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 
 /**
@@ -40,37 +46,41 @@ public final class WeldMobs {
 	private static final Map<EntityType<?>, AttributeSupplier> ATTRIBUTES = new HashMap<>();
 	private static final Map<EntityType<?>, List<ContentList.MobAnimation>> ANIMATIONS = new HashMap<>();
 	private static final Set<EntityType<?>> USED = new HashSet<>();
+	/** What animals eat, by name: their items are registered after them. */
+	private static final Map<EntityType<?>, Set<Identifier>> FOOD = new HashMap<>();
 	private static final CustomPacketPayload.Type<Handshake.Raw> PLAY = Handshake.type("play");
 
 	private WeldMobs() {}
 
-	/** A mod's mob. Its goals are the server's, so it has none here. */
-	static class WeldMob extends PathfinderMob {
+	/** What every mod's mob has, whichever class of the game it extends. */
+	interface Moving {
+		Moves moves();
+	}
+
+	/** A mob's animations: whether, and since when, each of them runs. */
+	static final class Moves {
 		private final List<ContentList.MobAnimation> animations;
-		/** Whether, and since when, each of its animations runs. */
 		final AnimationState[] playing;
 		private boolean swung;
 
-		WeldMob(EntityType<? extends WeldMob> type, Level level) {
-			super(type, level);
+		Moves(EntityType<?> type) {
 			animations = ANIMATIONS.getOrDefault(type, List.of());
 			playing = new AnimationState[animations.size()];
 			Arrays.setAll(playing, i -> new AnimationState());
 		}
 
-		@Override
-		public void tick() {
-			super.tick();
-			if (!level().isClientSide()) {
+		void tick(Mob mob) {
+			if (!mob.level().isClientSide()) {
 				return;
 			}
-			boolean swings = isSwinging();
+			int tickCount = mob.tickCount;
+			boolean swings = mob.isSwinging();
 			for (int i = 0; i < playing.length; i++) {
 				ContentList.MobAnimation a = animations.get(i);
 				switch (a.name()) {
 					case "idle" -> playing[i].startIfStopped(tickCount);
 					case "walk" -> {} // goes with its steps, WeldMobRenderer
-					case "death" -> playing[i].animateWhen(isDeadOrDying(), tickCount);
+					case "death" -> playing[i].animateWhen(mob.isDeadOrDying(), tickCount);
 					default -> {
 						if (a.name().equals("attack") && swings && !swung) {
 							playing[i].start(tickCount);
@@ -83,14 +93,8 @@ public final class WeldMobs {
 			swung = swings;
 		}
 
-		/** As a used block: taken, so nothing in the hand is used too; the server sends the arm's swing if the mod did something. */
-		@Override
-		protected InteractionResult mobInteract(Player player, InteractionHand hand) {
-			return USED.contains(getType()) ? InteractionResult.CONSUME : super.mobInteract(player, hand);
-		}
-
 		/** The server says so ({@code play} and {@code stop_playing} in a mod). */
-		void play(int animation, boolean start) {
+		void play(int animation, boolean start, int tickCount) {
 			if (animation < 0 || animation >= playing.length) {
 				return;
 			}
@@ -99,6 +103,70 @@ public final class WeldMobs {
 			} else {
 				playing[animation].stop();
 			}
+		}
+	}
+
+	/** A mod's mob. Its goals are the server's, so it has none here. */
+	static class WeldMob extends PathfinderMob implements Moving {
+		private final Moves moves;
+
+		WeldMob(EntityType<? extends WeldMob> type, Level level) {
+			super(type, level);
+			moves = new Moves(type);
+		}
+
+		@Override
+		public Moves moves() {
+			return moves;
+		}
+
+		@Override
+		public void tick() {
+			super.tick();
+			moves.tick(this);
+		}
+
+		/** As a used block: taken, so nothing in the hand is used too; the server sends the arm's swing if the mod did something. */
+		@Override
+		protected InteractionResult mobInteract(Player player, InteractionHand hand) {
+			return USED.contains(getType()) ? InteractionResult.CONSUME : super.mobInteract(player, hand);
+		}
+	}
+
+	/** One of kind "animal": it has young, half its size, and the game takes the click with its food. */
+	static final class WeldAnimal extends Animal implements Moving {
+		private final Moves moves;
+
+		WeldAnimal(EntityType<? extends WeldAnimal> type, Level level) {
+			super(type, level);
+			moves = new Moves(type);
+		}
+
+		@Override
+		public Moves moves() {
+			return moves;
+		}
+
+		@Override
+		public void tick() {
+			super.tick();
+			moves.tick(this);
+		}
+
+		@Override
+		public boolean isFood(ItemStack stack) {
+			return FOOD.getOrDefault(getType(), Set.of()).contains(BuiltInRegistries.ITEM.getKey(stack.getItem()));
+		}
+
+		/** Only a server makes them. */
+		@Override
+		public AgeableMob getBreedOffspring(ServerLevel level, AgeableMob partner) {
+			return null;
+		}
+
+		@Override
+		public InteractionResult mobInteract(Player player, InteractionHand hand) {
+			return USED.contains(getType()) ? InteractionResult.CONSUME : super.mobInteract(player, hand);
 		}
 	}
 
@@ -125,8 +193,8 @@ public final class WeldMobs {
 			int mob = buf.readVarInt();
 			int animation = buf.readVarInt();
 			boolean start = buf.readBoolean();
-			if (level != null && level.getEntity(mob) instanceof WeldMob m) {
-				m.play(animation, start);
+			if (level != null && level.getEntity(mob) instanceof Mob m && m instanceof Moving moving) {
+				moving.moves().play(animation, start, m.tickCount);
 			}
 		} catch (RuntimeException e) {
 			WeldClient.LOG.debug("Ignored a malformed weld:play payload");
@@ -139,9 +207,12 @@ public final class WeldMobs {
 		for (ContentList.MobKind m : mobs) {
 			boolean monster = m.kind().equals("monster");
 			// Not saved: only a server's world has them, and the game would look for their upgrade rules.
-			EntityType.Builder<WeldMob> builder = EntityType.Builder
-				.<WeldMob>of(monster ? WeldMonster::new : WeldMob::new, monster ? MobCategory.MONSTER : MobCategory.CREATURE)
-				.sized(m.width(), m.height()).eyeHeight(m.eyes()).noLootTable().noSave();
+			EntityType.Builder<? extends Mob> builder = switch (m.kind()) {
+				case "monster" -> EntityType.Builder.<WeldMob>of(WeldMonster::new, MobCategory.MONSTER);
+				case "animal" -> EntityType.Builder.<WeldAnimal>of(WeldAnimal::new, MobCategory.CREATURE);
+				default -> EntityType.Builder.<WeldMob>of(WeldMob::new, MobCategory.CREATURE);
+			};
+			builder.sized(m.width(), m.height()).eyeHeight(m.eyes()).noLootTable().noSave();
 			if (m.fire_immune()) {
 				builder.fireImmune();
 			}
@@ -149,10 +220,13 @@ public final class WeldMobs {
 				builder.notInPeaceful();
 			}
 			ResourceKey<EntityType<?>> key = ResourceKey.create(Registries.ENTITY_TYPE, m.identifier());
-			EntityType<WeldMob> type = Registry.register(BuiltInRegistries.ENTITY_TYPE, key, builder.build(key));
+			EntityType<? extends Mob> type = Registry.register(BuiltInRegistries.ENTITY_TYPE, key, builder.build(key));
 			ATTRIBUTES.put(type, supplier(m));
 			if (m.used()) {
 				USED.add(type);
+			}
+			if (m.food() != null) {
+				FOOD.put(type, m.food().stream().map(Identifier::parse).collect(Collectors.toSet()));
 			}
 			if (m.animations() != null) {
 				ANIMATIONS.put(type, m.animations());
