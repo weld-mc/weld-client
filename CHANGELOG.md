@@ -8,6 +8,7 @@ Weld Client's versions. Each step of Weld that changes Weld Client bumps the pat
 - Fixed: the pictures, sounds and names of a mod that adds no block, item or key weren't found.
 - Extra slots to wear things in (bundle format 18): their screen, with a picture in each empty slot; a small button for it in the
   inventory, and a key of your choice (Controls, Inventory); a right-click puts something on; tooltips say what an item does when worn.
+- Bundle format 19: mods' blocks can be of any of vanilla's kinds: stairs, slabs, walls, doors, fences, buttons, leaves, flowers.
 
 ## 0.1.14
 

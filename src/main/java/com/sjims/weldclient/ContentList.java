@@ -40,7 +40,7 @@ public record ContentList(
 	 * can send (docs/design/phase2.md, "Bundle formats").
 	 */
 	public static final int MIN_BUNDLE_FORMAT = 1;
-	public static final int BUNDLE_FORMAT = 18;
+	public static final int BUNDLE_FORMAT = 19;
 	/** A tab's name longer than this is refused: a cap against a hostile list. */
 	static final int MAX_TAB_NAME = 64;
 	/** More entries than any real server needs: a cap against a hostile list. */

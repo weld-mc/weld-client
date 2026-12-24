@@ -3,12 +3,11 @@ package com.sjims.weldclient;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.function.Function;
 
+import com.sjims.weldclient.mixin.BlockSoundAccessor;
 import com.sjims.weldclient.mixin.PropertiesAccessor;
 import com.sjims.weldclient.mixin.RangedAttributeAccessor;
 import net.fabricmc.fabric.api.creativetab.v1.FabricCreativeModeTab;
@@ -24,7 +23,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.sounds.SoundEvent;
-import net.minecraft.util.valueproviders.ConstantInt;
 import net.minecraft.world.effect.InstantaneousMobEffect;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectCategory;
@@ -43,7 +41,6 @@ import net.minecraft.world.item.SpawnEggItem;
 import net.minecraft.world.item.component.TypedEntityData;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.DropExperienceBlock;
-import net.minecraft.world.level.block.NetherPortalBlock;
 import net.minecraft.world.level.block.RedstoneLampBlock;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
@@ -57,17 +54,8 @@ import net.minecraft.world.level.material.PushReaction;
  * would leave wrong ids behind).
  */
 final class ContentRegistrar {
-	/**
-	 * The block classes a modded block may copy, each made from properties alone. A block of the same
-	 * class as its `copy_of` has the same block states, which the ids depend on. More are added as
-	 * mods need them; an unknown class is refused rather than guessed.
-	 */
-	static final Map<Class<? extends Block>, Function<BlockBehaviour.Properties, Block>> BLOCK_CLASSES = Map.of(
-		Block.class, Block::new,
-		DropExperienceBlock.class, p -> new DropExperienceBlock(ConstantInt.ZERO, p),
-		RedstoneLampBlock.class, RedstoneLampBlock::new,
-		// The portals of mods' dimensions (step 9j-6): their look, and the haze over the screen of who stands in one.
-		NetherPortalBlock.class, NetherPortalBlock::new);
+	/** The kinds of block that can show items (ShownItems has a class for each). */
+	static final Set<Class<? extends Block>> SHOWING = Set.of(Block.class, DropExperienceBlock.class, RedstoneLampBlock.class);
 
 	/** Vanilla's counts in this game, measured before anything is registered. */
 	record Counts(int blocks, int states, int items, int menus, int blockEntityTypes, int sounds, int particles, int attributes, int effects, int potions, int entityTypes) {
@@ -133,9 +121,12 @@ final class ContentRegistrar {
 		}
 		for (ContentList.Entry e : content.blocks()) {
 			Block source = BuiltInRegistries.BLOCK.getValue(Identifier.parse(e.copy_of()));
-			if (!BLOCK_CLASSES.containsKey(source.getClass())) {
-				problems.add(e.id() + " copies " + e.copy_of() + " (" + source.getClass().getSimpleName()
-					+ "), a kind of block this Weld Client can't make yet: update Weld Client");
+			String why = BlockCopies.problem(source);
+			if (why == null && shows(e.block()) && !SHOWING.contains(source.getClass())) {
+				why = "a " + source.getClass().getSimpleName() + " can't show items";
+			}
+			if (why != null) {
+				problems.add(e.id() + " copies " + e.copy_of() + ": " + why);
 			}
 		}
 		return problems;
@@ -258,9 +249,13 @@ final class ContentRegistrar {
 					if (light != null) {
 						properties.lightLevel(state -> Settings.light(light, name -> valueName(state, name)));
 					}
-					Block block = shows(own) ? ShownItems.block(source.getClass(), properties) : BLOCK_CLASSES.get(source.getClass()).apply(properties);
+					Block block = shows(own) ? ShownItems.block(source.getClass(), properties) : BlockCopies.make(source, properties);
 					if (shows(own)) {
 						ShownItems.add(block, own.shows());
+					}
+					BlockCopies.remember(block, source);
+					if (own != null && own.sounds() != null) {
+						((BlockSoundAccessor) block).weld$setSoundType(soundType(own.sounds()));
 					}
 					// Format 8: a block with a mod's right-click hook takes the click (UsedBlocks).
 					if (own != null && own.used()) {
@@ -276,7 +271,7 @@ final class ContentRegistrar {
 					Block block = BuiltInRegistries.BLOCK.getValue(id);
 					ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, id);
 					Item.Properties properties = new Item.Properties().setId(key).useBlockDescriptionPrefix();
-					BlockItem item = holding.contains(block) ? new HoldingBlockItem(block, properties) : new BlockItem(block, properties);
+					BlockItem item = holding.contains(block) ? new HoldingBlockItem(block, properties) : BlockCopies.item(BlockCopies.made().get(block), block, properties);
 					Registry.register(BuiltInRegistries.ITEM, key, item);
 					item.registerBlocks(Item.BY_BLOCK, item);
 					copyComponents(key, item, e);
