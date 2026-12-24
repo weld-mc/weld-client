@@ -43,6 +43,7 @@ import net.minecraft.world.item.SpawnEggItem;
 import net.minecraft.world.item.component.TypedEntityData;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.DropExperienceBlock;
+import net.minecraft.world.level.block.NetherPortalBlock;
 import net.minecraft.world.level.block.RedstoneLampBlock;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
@@ -64,7 +65,9 @@ final class ContentRegistrar {
 	static final Map<Class<? extends Block>, Function<BlockBehaviour.Properties, Block>> BLOCK_CLASSES = Map.of(
 		Block.class, Block::new,
 		DropExperienceBlock.class, p -> new DropExperienceBlock(ConstantInt.ZERO, p),
-		RedstoneLampBlock.class, RedstoneLampBlock::new);
+		RedstoneLampBlock.class, RedstoneLampBlock::new,
+		// The portals of mods' dimensions (step 9j-6): their look, and the haze over the screen of who stands in one.
+		NetherPortalBlock.class, NetherPortalBlock::new);
 
 	/** Vanilla's counts in this game, measured before anything is registered. */
 	record Counts(int blocks, int states, int items, int menus, int blockEntityTypes, int sounds, int particles, int attributes, int effects, int potions, int entityTypes) {
