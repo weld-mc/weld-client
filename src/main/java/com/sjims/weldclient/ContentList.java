@@ -30,7 +30,7 @@ public record ContentList(
 	int vanilla_particle_types, List<ParticleKind> particles,
 	int vanilla_attributes, List<AttributeKind> attributes, List<AttributeRange> attribute_ranges,
 	int vanilla_effects, List<EffectKind> effects, int vanilla_potions, List<PotionKind> potions,
-	int vanilla_entity_types, List<MobKind> mobs) {
+	int vanilla_entity_types, List<MobKind> mobs, Worn worn) {
 
 	/**
 	 * The bundle formats this Weld Client reads: every one from {@code MIN_BUNDLE_FORMAT} to
@@ -40,7 +40,7 @@ public record ContentList(
 	 * can send (docs/design/phase2.md, "Bundle formats").
 	 */
 	public static final int MIN_BUNDLE_FORMAT = 1;
-	public static final int BUNDLE_FORMAT = 17;
+	public static final int BUNDLE_FORMAT = 18;
 	/** A tab's name longer than this is refused: a cap against a hostile list. */
 	static final int MAX_TAB_NAME = 64;
 	/** More entries than any real server needs: a cap against a hostile list. */
@@ -344,6 +344,37 @@ public record ContentList(
 		}
 	}
 
+	/**
+	 * The extra slots (format 18; null for none). Their screen is the menu {@code weld:worn}, whose slots are these, each {@code count}
+	 * times, in this order.
+	 */
+	public record Worn(List<WornSlot> slots, List<WornItem> items) {}
+
+	/**
+	 * @param name "ring", or "example_gems:socket" for a mod's own
+	 * @param icon the mod's texture for an empty one, or null for Weld Client's
+	 * @param tag  items in it go in too
+	 */
+	public record WornSlot(String name, String display, String icon, int count, String tag) {}
+
+	/** An item that goes in a slot, and what it does there. */
+	public record WornItem(String item, String slot, boolean only_one, List<WornModifier> modifiers, List<WornEffect> effects) {}
+
+	/** @param how "add_value", "add_multiplied_base" or "add_multiplied_total" */
+	public record WornModifier(String attribute, String how, double amount) {
+		net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation operation() {
+			for (var o : net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.values()) {
+				if (o.getSerializedName().equals(how)) {
+					return o;
+				}
+			}
+			return null;
+		}
+	}
+
+	/** @param level from 1, as players count */
+	public record WornEffect(String effect, int level) {}
+
 	/** @param accepts "any", "nothing", "item" or "tag" ({@code accepts_id} names which) */
 	public record MenuSlot(String name, int x, int y, String accepts, String accepts_id) {}
 
@@ -533,6 +564,9 @@ public record ContentList(
 		if (menus != null) {
 			problems.addAll(menuProblems(bundle_format, menus, items));
 		}
+		if (worn != null) {
+			problems.addAll(wornProblems(items));
+		}
 		if (hud != null) {
 			problems.addAll(hudProblems(bundle_format, hud));
 		}
@@ -573,6 +607,45 @@ public record ContentList(
 				problems.add("particle " + p.id() + ": listed twice");
 			} else if (!(p.size() > 0 && p.size() <= 16) || p.lasts() < 1 || p.lasts() > 12_000 || !(Math.abs(p.gravity()) <= 10)) {
 				problems.add("particle " + p.id() + ": a size, time or gravity the game can't draw");
+			}
+		}
+		return problems;
+	}
+
+	/** The extra slots (format 18): each once, as many as their screen has places, and items that are listed or vanilla's. */
+	List<String> wornProblems(Set<String> items) {
+		List<String> problems = new ArrayList<>();
+		if (bundle_format < 18) {
+			problems.add("extra slots in a format " + bundle_format + " bundle");
+		}
+		if (worn.slots() == null || worn.items() == null || worn.slots().isEmpty() || worn.items().size() > MAX_ENTRIES) {
+			problems.add("its extra slots are incomplete");
+			return problems;
+		}
+		int places = 0;
+		Set<String> known = new HashSet<>();
+		for (WornSlot s : worn.slots()) {
+			if (s == null || s.name() == null || s.display() == null || s.tag() == null || Identifier.tryParse(s.tag()) == null
+				|| s.icon() != null && Identifier.tryParse(s.icon()) == null || s.count() < 1 || s.count() > 27 || !known.add(s.name())
+				|| Identifier.tryParse(s.name()) == null || s.display().length() > MAX_TAB_NAME) {
+				problems.add("an extra slot is incomplete or listed twice");
+				return problems;
+			}
+			places += s.count();
+		}
+		Menu screen = menus == null ? null : menus.stream().filter(m -> m != null && WornThings.MENU.equals(m.id())).findFirst().orElse(null);
+		if (screen == null || screen.slots() == null || screen.slots().size() != places) {
+			problems.add("the extra slots have no screen of their size");
+		}
+		for (WornItem i : worn.items()) {
+			Identifier id = i == null || i.item() == null ? null : Identifier.tryParse(i.item());
+			if (id == null || !known.contains(i.slot()) || i.modifiers() == null || i.effects() == null
+				|| !(items.contains(i.item()) || isVanilla(id) && BuiltInRegistries.ITEM.containsKey(id))
+				|| i.modifiers().stream().anyMatch(m -> m == null || m.attribute() == null || Identifier.tryParse(m.attribute()) == null
+					|| m.operation() == null || !Double.isFinite(m.amount()))
+				|| i.effects().stream().anyMatch(e -> e == null || e.effect() == null || Identifier.tryParse(e.effect()) == null
+					|| e.level() < 1 || e.level() > 256)) {
+				problems.add("something to wear" + (id == null ? "" : ", " + id + ",") + " is incomplete or isn't an item");
 			}
 		}
 		return problems;

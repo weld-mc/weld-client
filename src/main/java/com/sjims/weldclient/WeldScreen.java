@@ -49,8 +49,22 @@ final class WeldScreen extends AbstractContainerScreen<WeldMenu> {
 		} else {
 			panel(g);
 		}
+		for (var s : menu.slots) {
+			if (s instanceof WeldMenu.WornSlot worn && !s.hasItem()) {
+				WornThings.icon(g, worn.worn, leftPos + s.x, topPos + s.y);
+			}
+		}
 		for (int i = 0; i < l.progress().size(); i++) {
 			bar(g, l.progress().get(i), menu.data(i));
+		}
+	}
+
+	/** An empty extra slot says what it's for. */
+	@Override
+	protected void extractTooltip(GuiGraphicsExtractor g, int mouseX, int mouseY) {
+		super.extractTooltip(g, mouseX, mouseY);
+		if (hoveredSlot instanceof WeldMenu.WornSlot s && !s.hasItem() && menu.getCarried().isEmpty()) {
+			g.setTooltipForNextFrame(font, s.worn.name(), mouseX, mouseY);
 		}
 	}
 

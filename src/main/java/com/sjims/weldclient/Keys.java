@@ -41,6 +41,9 @@ final class Keys {
 	/** The registered keys, in the bundle's order (the payload's index). */
 	private static final List<KeyMapping> mappings = new ArrayList<>();
 	private static final List<ContentList.Key> keys = new ArrayList<>();
+	/** Weld Client's own, for the extra slots' screen: not bound at first. Null where the server has none. */
+	private static KeyMapping worn;
+	static final String WORN_NAME = "key.weld_client.worn";
 	private static final Held held = new Held(0);
 	private static Path saved;
 	/** The player the held states were sent for: a respawn or a dimension change makes a new one. */
@@ -63,10 +66,23 @@ final class Keys {
 
 	/** At startup (before the options load): the bundle's keys, each mod's in its own category. */
 	static void register(ContentList content, Path folder) {
+		saved = folder.resolve("keys.json");
+		if (content.worn() != null) {
+			worn = KeyMappingHelper.registerKeyMapping(
+				new KeyMapping(WORN_NAME, InputConstants.UNKNOWN.getType(), InputConstants.UNKNOWN.getValue(), KeyMapping.Category.INVENTORY));
+			ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+				boolean pressed = false;
+				while (worn.consumeClick()) {
+					pressed = true;
+				}
+				if (pressed && mc.player != null) {
+					WornThings.ask(mc);
+				}
+			});
+		}
 		if (content.keys() == null || content.keys().isEmpty()) {
 			return;
 		}
-		saved = folder.resolve("keys.json");
 		Map<String, KeyMapping.Category> categories = new HashMap<>();
 		for (ContentList.Key k : content.keys()) {
 			Identifier id = Identifier.parse(k.id());
@@ -84,6 +100,18 @@ final class Keys {
 			sentFor = null;
 		});
 		WeldClient.LOG.info("Registered {} key(s)", mappings.size());
+	}
+
+	/** Every key this start registered, by the name it's saved under. */
+	private static Map<String, KeyMapping> named() {
+		Map<String, KeyMapping> all = new LinkedHashMap<>();
+		for (int i = 0; i < mappings.size(); i++) {
+			all.put(keys.get(i).id(), mappings.get(i));
+		}
+		if (worn != null) {
+			all.put("weld_client:worn", worn);
+		}
+		return all;
 	}
 
 	/** How many keys the bundle registered (a key's number is its index). */
@@ -111,16 +139,17 @@ final class Keys {
 	 * key on one of vanilla's (both fire).
 	 */
 	static void onGameLoaded(Minecraft mc) {
-		if (mappings.isEmpty()) {
+		Map<String, KeyMapping> all = named();
+		if (all.isEmpty()) {
 			return;
 		}
 		Map<String, String> bindings = readSaved();
-		for (int i = 0; i < mappings.size(); i++) {
-			String binding = bindings.get(keys.get(i).id());
+		all.forEach((id, mapping) -> {
+			String binding = bindings.get(id);
 			if (binding != null && knownKey(binding)) {
-				mappings.get(i).setKey(InputConstants.getKey(binding));
+				mapping.setKey(InputConstants.getKey(binding));
 			}
-		}
+		});
 		KeyMapping.resetMapping();
 		for (KeyMapping mine : mappings) {
 			for (KeyMapping other : mc.options.keyMappings) {
@@ -133,13 +162,12 @@ final class Keys {
 
 	/** After the options are saved (a binding may have changed): this bundle's bindings, kept with others'. */
 	static void onOptionsSaved() {
-		if (mappings.isEmpty() || saved == null) {
+		Map<String, KeyMapping> all = named();
+		if (all.isEmpty() || saved == null) {
 			return;
 		}
 		Map<String, String> bindings = readSaved();
-		for (int i = 0; i < mappings.size(); i++) {
-			bindings.put(keys.get(i).id(), mappings.get(i).saveString());
-		}
+		all.forEach((id, mapping) -> bindings.put(id, mapping.saveString()));
 		try {
 			Files.writeString(saved, new GsonBuilder().setPrettyPrinting().create().toJson(bindings), StandardCharsets.UTF_8);
 		} catch (IOException e) {

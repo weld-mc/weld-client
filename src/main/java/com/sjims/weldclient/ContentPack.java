@@ -61,6 +61,8 @@ import net.minecraft.world.level.block.state.properties.Property;
  */
 final class ContentPack implements PackResources {
 	static final String ID = "weld_client/content";
+	/** Weld Client's own pictures and names, which are in its jar: Fabric's part that serves those isn't used. */
+	private static final String OWN = "weld_client";
 
 	private final PackLocationInfo location;
 	private final ZipFile zip;
@@ -119,6 +121,9 @@ final class ContentPack implements PackResources {
 			return null;
 		}
 		String path = "assets/" + id.getNamespace() + "/" + id.getPath();
+		if (id.getNamespace().equals(OWN) && WornThings.FILES.contains(id.getPath())) {
+			return () -> ContentPack.class.getResourceAsStream("/" + path);
+		}
 		ZipEntry entry = zip.getEntry(path);
 		if (id.getPath().equals("lang/en_us.json")) {
 			byte[] merged = mergedNames(id.getNamespace(), entry);
@@ -145,6 +150,10 @@ final class ContentPack implements PackResources {
 				out.accept(idOf(e.getName()), getResource(type, idOf(e.getName())));
 			}
 		}
+		if (namespace.equals(OWN)) {
+			WornThings.FILES.stream().filter(f -> f.startsWith(prefix + "/")).map(f -> Identifier.fromNamespaceAndPath(OWN, f))
+				.forEach(id -> out.accept(id, getResource(type, id)));
+		}
 		for (String path : generated().keySet()) {
 			if (path.startsWith(start) && seen.add(path)) {
 				out.accept(idOf(path), getResource(type, idOf(path)));
@@ -162,6 +171,7 @@ final class ContentPack implements PackResources {
 	public Set<String> getNamespaces(PackType type) {
 		Set<String> namespaces = new HashSet<>();
 		if (type == PackType.CLIENT_RESOURCES) {
+			namespaces.add(OWN);
 			content.entries().forEach(e -> namespaces.add(e.identifier().getNamespace()));
 			// A mod with only sounds, effects or mobs has just its files.
 			zip.stream().map(ZipEntry::getName).filter(name -> name.startsWith("assets/") && name.indexOf('/', "assets/".length()) > 0)
@@ -221,6 +231,9 @@ final class ContentPack implements PackResources {
 					names.put(Keys.categoryKey(namespace), k.category());
 				}
 			}
+		}
+		if (namespace.equals(OWN) && content.worn() != null) {
+			names.put(Keys.WORN_NAME, "Extra slots");
 		}
 		if (own != null) {
 			try (InputStream in = zip.getInputStream(own)) {

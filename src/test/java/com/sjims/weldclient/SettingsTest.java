@@ -314,4 +314,26 @@ class SettingsTest {
 		}
 		assertEquals(theirs, Settings.ALLOWED_COMPONENTS);
 	}
+
+	/** Extra slots (format 18): as Weld writes them (bundle.rs), with their screen; mistakes are refused. */
+	@Test
+	void contentListReadsFormat18ExtraSlots() {
+		String list = """
+			{ "bundle_format": 18, "minecraft": "26.3", "entries": [],
+			  "menus": [{ "id": "weld:worn", "slots": [{ "name": "ring.0" }, { "name": "ring.1" }, { "name": "gems:socket.0" }] }],
+			  "worn": { "slots": [{ "name": "ring", "display": "Ring", "icon": null, "count": %s, "tag": "weld:worn/ring" },
+			      { "name": "gems:socket", "display": "Socket", "icon": "gems:gui/socket", "count": 1, "tag": "gems:worn/socket" }],
+			    "items": [{ "item": "gems:ruby_ring", "slot": "%s", "only_one": true,
+			      "modifiers": [{ "attribute": "minecraft:max_health", "how": "%s", "amount": 4.0 }],
+			      "effects": [{ "effect": "minecraft:speed", "level": 2 }] }] } }""";
+		java.util.Set<String> items = java.util.Set.of("gems:ruby_ring");
+		ContentList good = ContentList.parse(list.formatted("2", "ring", "add_value"));
+		assertEquals(List.of(), good.wornProblems(items));
+		assertEquals(net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADD_VALUE, good.worn().items().get(0).modifiers().get(0).operation());
+		assertEquals(1, ContentList.parse(list.formatted("1", "ring", "add_value")).wornProblems(items).size(), "not its screen's size");
+		assertEquals(1, ContentList.parse(list.formatted("2", "belt", "add_value")).wornProblems(items).size(), "no such slot");
+		assertEquals(1, ContentList.parse(list.formatted("2", "ring", "twice")).wornProblems(items).size(), "no such change");
+		assertEquals(1, good.wornProblems(java.util.Set.of()).size(), "no such item");
+		assertEquals(1, ContentList.parse(list.replace("\"bundle_format\": 18", "\"bundle_format\": 17").formatted("2", "ring", "add_value")).wornProblems(items).size());
+	}
 }

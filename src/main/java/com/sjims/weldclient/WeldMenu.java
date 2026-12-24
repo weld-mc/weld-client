@@ -14,6 +14,8 @@ import net.minecraft.world.inventory.DataSlot;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.enchantment.EnchantmentEffectComponents;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
 
 /**
  * A mod screen's menu on the client, built from its layout (format 5) the way the server builds it
@@ -30,7 +32,12 @@ final class WeldMenu extends AbstractContainerMenu {
 		super(type, containerId);
 		this.layout = layout;
 		SimpleContainer storage = new SimpleContainer(layout.slots().size());
+		List<WornThings.Slot> worn = layout.id().equals(WornThings.MENU) ? WornThings.places() : null;
 		for (int i = 0; i < layout.slots().size(); i++) {
+			if (worn != null) {
+				addSlot(new WornSlot(storage, i, layout.slots().get(i), worn.get(i)));
+				continue;
+			}
 			addSlot(new LayoutSlot(storage, i, layout.slots().get(i), layout.no_containers()));
 		}
 		if (layout.player_inventory() != null) {
@@ -83,6 +90,41 @@ final class WeldMenu extends AbstractContainerMenu {
 	@Override
 	public boolean stillValid(Player player) {
 		return true; // the server decides (reach, its block, its mod) and closes the screen
+	}
+
+	/** An extra slot (format 18), as Weld's worn_screen.rs has it: one item that goes there, and not off when it's bound. */
+	static final class WornSlot extends Slot {
+		final WornThings.Slot worn;
+
+		WornSlot(SimpleContainer storage, int index, ContentList.MenuSlot layout, WornThings.Slot worn) {
+			super(storage, index, layout.x(), layout.y());
+			this.worn = worn;
+		}
+
+		@Override
+		public boolean mayPlace(ItemStack stack) {
+			if (!worn.takes(stack)) {
+				return false;
+			}
+			if (worn.onlyOne(stack)) {
+				for (int i = 0; i < container.getContainerSize(); i++) {
+					if (i != getContainerSlot() && container.getItem(i).is(stack.getItem())) {
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+
+		@Override
+		public boolean mayPickup(Player player) {
+			return player.hasInfiniteMaterials() || !EnchantmentHelper.has(getItem(), EnchantmentEffectComponents.PREVENT_ARMOR_CHANGE);
+		}
+
+		@Override
+		public int getMaxStackSize() {
+			return 1;
+		}
 	}
 
 	/** A screen slot that takes what its layout says. */
