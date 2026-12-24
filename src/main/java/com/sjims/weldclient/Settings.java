@@ -22,7 +22,12 @@ final class Settings {
 		"minecraft:attribute_modifiers",
 		"minecraft:provides_trim_material",
 		"minecraft:jukebox_playable",
-		"minecraft:provides_banner_patterns");
+		"minecraft:provides_banner_patterns",
+		"minecraft:tool",
+		"minecraft:enchantable",
+		"minecraft:repairable",
+		"minecraft:equippable",
+		"minecraft:use_remainder");
 
 	/** A component's value in vanilla's network form; {@code null} for a removed one. */
 	static byte[] decode(String base64) {

@@ -3,7 +3,7 @@
 	"package": "com.sjims.weldclient.mixin",
 	"compatibilityLevel": "JAVA_25",
 	"mixins": ["BlockSoundAccessor", "DefaultAttributesMixin", "InitializerEntryAccessor", "InitializersAccessor", "PropertiesAccessor", "RangedAttributeAccessor"],
-	"client": ["BedOrientationMixin", "BlockColorsMixin", "ConnectScreenMixin", "DisconnectScreenMixin", "InventoryScreenMixin", "ItemStackTooltipMixin", "ItemWornMixin", "ListenerAccessor", "MinecraftMixin", "OptionsMixin", "ParticleResourcesMixin", "RegistryDataCollectorMixin", "UseItemOnMixin"],
+	"client": ["BedOrientationMixin", "BlockColorsMixin", "ConnectScreenMixin", "DisconnectScreenMixin", "InventoryScreenMixin", "ItemStackTooltipMixin", "ItemWornMixin", "ListenerAccessor", "MinecraftMixin", "OptionsMixin", "ParticleResourcesMixin", "PlayerGlideMixin", "RegistryDataCollectorMixin", "UseItemOnMixin"],
 	"injectors": {
 		"defaultRequire": 1
 	}

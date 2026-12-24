@@ -246,6 +246,11 @@ final class ContentRegistrar {
 					}
 					// Format 3: its own light, else the copy's (copied above, per state).
 					ContentList.Light light = e.light();
+					if (e.own() != null) {
+						// The copy's colour and light may ask for a state it has and this block doesn't (wheat's age).
+						int glow = source.defaultBlockState().getLightEmission();
+						properties.mapColor(source.defaultMapColor()).lightLevel(state -> glow);
+					}
 					if (light != null) {
 						properties.lightLevel(state -> Settings.light(light, name -> valueName(state, name)));
 					}
@@ -279,8 +284,17 @@ final class ContentRegistrar {
 				}
 				case "item" -> {
 					ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, id);
-					Item item = new Item(new Item.Properties().setId(key));
+					Item.Properties properties = new Item.Properties().setId(key);
+					// Seeds and the like: named after itself, not after its block.
+					Block placed = e.places() == null ? null : BuiltInRegistries.BLOCK.getValue(Identifier.parse(e.places()));
+					Item item = placed == null ? new Item(properties) : new BlockItem(placed, properties.useItemDescriptionPrefix());
 					Registry.register(BuiltInRegistries.ITEM, key, item);
+					if (e.thrown()) {
+						ThrownItems.add(item);
+					}
+					if (item instanceof BlockItem planted) {
+						planted.registerBlocks(Item.BY_BLOCK, item);
+					}
 					copyComponents(key, item, e);
 				}
 				case "spawn_egg" -> {

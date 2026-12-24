@@ -230,15 +230,26 @@ public record ContentList(
 		}
 	}
 
+	/**
+	 * How a mob is ridden (format 20): {@code speed} times its own, or null when its riders only sit there; whether they fly it; its seats, each
+	 * how high above its feet and how far before its middle.
+	 */
+	public record MobRide(Double speed, boolean flies, List<List<Float>> seats) {
+		boolean usable() {
+			return (speed == null || speed > 0 && speed <= 10) && seats != null && seats.size() <= 8
+				&& seats.stream().allMatch(s -> s != null && s.size() == 2 && s.stream().allMatch(n -> n != null && Math.abs(n) <= MAX_MOB_SIZE));
+		}
+	}
+
 	static final List<String> CHANNELS = List.of("rotation", "position", "scale");
 
 	/**
 	 * A mod's mob (format 17), by number after vanilla's entity types: {@code kind} "creature", "animal" or "monster", sizes in blocks.
 	 * Without a {@code model} it's a box of its size. {@code used}: a click on it runs the mod's code on the server.
-	 * {@code food}: the items an animal eats.
+	 * {@code food}: the items an animal eats. {@code ride}: how it's ridden (format 20), or null.
 	 */
 	public record MobKind(String id, String kind, float width, float height, float eyes, boolean fire_immune, List<MobAttribute> attributes,
-		MobModel model, List<MobAnimation> animations, boolean used, List<String> food) {
+		MobModel model, List<MobAnimation> animations, boolean used, List<String> food, MobRide ride) {
 		Identifier identifier() {
 			return Identifier.parse(id);
 		}
@@ -246,7 +257,7 @@ public record ContentList(
 		boolean usable(Predicate<String> knownAttribute) {
 			Set<Identifier> names = new HashSet<>();
 			return MOB_KINDS.contains(kind) && size(width) && size(height) && eyes >= 0 && eyes <= MAX_MOB_SIZE
-				&& (model == null || model.usable()) && animationsUsable() && foodUsable() && attributes != null && attributes.size() <= MAX_ATTRIBUTES
+				&& (model == null || model.usable()) && animationsUsable() && foodUsable() && (ride == null || ride.usable()) && attributes != null && attributes.size() <= MAX_ATTRIBUTES
 				&& attributes.stream().allMatch(a -> a != null && a.id() != null && knownAttribute.test(a.id()) && Double.isFinite(a.value())
 					&& names.add(Identifier.parse(a.id())));
 		}
@@ -358,7 +369,7 @@ public record ContentList(
 	public record WornSlot(String name, String display, String icon, int count, String tag) {}
 
 	/** An item that goes in a slot, and what it does there. */
-	public record WornItem(String item, String slot, boolean only_one, List<WornModifier> modifiers, List<WornEffect> effects) {}
+	public record WornItem(String item, String slot, boolean only_one, boolean glides, List<WornModifier> modifiers, List<WornEffect> effects) {}
 
 	/** @param how "add_value", "add_multiplied_base" or "add_multiplied_total" */
 	public record WornModifier(String attribute, String how, double amount) {
@@ -431,9 +442,11 @@ public record ContentList(
 	 *                   form as base64 ({@code null}: removed)
 	 * @param light      format 3: a block's own light
 	 * @param mob        format 17: whom a "spawn_egg" makes, a mob of the list
+	 * @param places     format 20: the block an "item" places that isn't named after it, one listed before it
+	 * @param thrown     format 20: a right-click throws it, on the server
 	 */
 	public record Entry(String kind, String id, String copy_of, String looks_like, String name, BlockSettings block,
-		Map<String, String> components, Light light, String mob, OwnBlock.Own own) {
+		Map<String, String> components, Light light, String mob, OwnBlock.Own own, String places, boolean thrown) {
 		boolean isBlock() {
 			return kind.equals("block");
 		}
@@ -534,6 +547,9 @@ public record ContentList(
 					}
 					if (e.kind().equals("block_item") && !blocks.contains(e.id())) {
 						problems.add(e.id() + ": the item of a block that isn't listed before it");
+					}
+					if (e.places() != null && !(e.kind().equals("item") && blocks.contains(e.places()))) {
+						problems.add(e.id() + ": places a block that isn't listed before it");
 					}
 					if (!isVanilla(copyOf) || !BuiltInRegistries.ITEM.containsKey(copyOf)) {
 						problems.add(e.id() + ": copies " + e.copy_of() + ", which isn't a vanilla item");

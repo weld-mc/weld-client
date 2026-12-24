@@ -26,6 +26,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.AgeableMob;
 import net.minecraft.world.entity.AnimationState;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.PathfinderMob;
@@ -37,6 +38,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Mods' mobs (format 17): an entity type each, by number after vanilla's, with the server's size and attributes. What a
@@ -129,7 +131,39 @@ public final class WeldMobs {
 		/** As a used block: taken, so nothing in the hand is used too; the server sends the arm's swing if the mod did something. */
 		@Override
 		protected InteractionResult mobInteract(Player player, InteractionHand hand) {
-			return USED.contains(getType()) ? InteractionResult.CONSUME : super.mobInteract(player, hand);
+			return USED.contains(getType()) ? InteractionResult.CONSUME : WeldRides.click(this, player, super.mobInteract(player, hand));
+		}
+
+		@Override
+		public LivingEntity getControllingPassenger() {
+			LivingEntity rider = WeldRides.steers(this);
+			return rider != null ? rider : super.getControllingPassenger();
+		}
+
+		@Override
+		protected Vec3 getRiddenInput(Player rider, Vec3 own) {
+			return WeldRides.input(this, rider);
+		}
+
+		@Override
+		protected float getRiddenSpeed(Player rider) {
+			return WeldRides.speed(this);
+		}
+
+		@Override
+		protected void tickRidden(Player rider, Vec3 input) {
+			super.tickRidden(rider, input);
+			setRot(rider.getYRot(), WeldRides.pitch(rider));
+			yRotO = yBodyRot = yHeadRot = getYRot();
+		}
+
+		@Override
+		public void travel(Vec3 input) {
+			if (WeldRides.flown(this)) {
+				travelFlying(input, getSpeed() * 0.2f);
+			} else {
+				super.travel(input);
+			}
 		}
 	}
 
@@ -166,7 +200,39 @@ public final class WeldMobs {
 
 		@Override
 		public InteractionResult mobInteract(Player player, InteractionHand hand) {
-			return USED.contains(getType()) ? InteractionResult.CONSUME : super.mobInteract(player, hand);
+			return USED.contains(getType()) ? InteractionResult.CONSUME : WeldRides.click(this, player, super.mobInteract(player, hand));
+		}
+
+		@Override
+		public LivingEntity getControllingPassenger() {
+			LivingEntity rider = WeldRides.steers(this);
+			return rider != null ? rider : super.getControllingPassenger();
+		}
+
+		@Override
+		protected Vec3 getRiddenInput(Player rider, Vec3 own) {
+			return WeldRides.input(this, rider);
+		}
+
+		@Override
+		protected float getRiddenSpeed(Player rider) {
+			return WeldRides.speed(this);
+		}
+
+		@Override
+		protected void tickRidden(Player rider, Vec3 input) {
+			super.tickRidden(rider, input);
+			setRot(rider.getYRot(), WeldRides.pitch(rider));
+			yRotO = yBodyRot = yHeadRot = getYRot();
+		}
+
+		@Override
+		public void travel(Vec3 input) {
+			if (WeldRides.flown(this)) {
+				travelFlying(input, getSpeed() * 0.2f);
+			} else {
+				super.travel(input);
+			}
 		}
 	}
 
@@ -219,11 +285,17 @@ public final class WeldMobs {
 			if (monster) {
 				builder.notInPeaceful();
 			}
+			if (m.ride() != null && !m.ride().seats().isEmpty()) {
+				builder.passengerAttachments(WeldRides.seats(m.ride()));
+			}
 			ResourceKey<EntityType<?>> key = ResourceKey.create(Registries.ENTITY_TYPE, m.identifier());
 			EntityType<? extends Mob> type = Registry.register(BuiltInRegistries.ENTITY_TYPE, key, builder.build(key));
 			ATTRIBUTES.put(type, supplier(m));
 			if (m.used()) {
 				USED.add(type);
+			}
+			if (m.ride() != null) {
+				WeldRides.put(type, m.ride());
 			}
 			if (m.food() != null) {
 				FOOD.put(type, m.food().stream().map(Identifier::parse).collect(Collectors.toSet()));

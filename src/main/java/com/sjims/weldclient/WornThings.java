@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.minecraft.ChatFormatting;
@@ -63,6 +64,8 @@ public final class WornThings {
 	}
 
 	private static List<Slot> slots = List.of();
+	/** Whether what the player wears lets them glide: the server says so. */
+	private static volatile boolean glides;
 
 	private WornThings() {}
 
@@ -72,6 +75,7 @@ public final class WornThings {
 
 	static void registerPayload() {
 		PayloadTypeRegistry.serverboundPlay().register(ASK, Handshake.codec(ASK));
+		PayloadTypeRegistry.clientboundPlay().register(ASK, Handshake.codec(ASK));
 	}
 
 	/** At startup, once the items are registered. */
@@ -79,6 +83,8 @@ public final class WornThings {
 		if (content.worn() == null) {
 			return;
 		}
+		ClientPlayNetworking.registerGlobalReceiver(ASK, (payload, ctx) -> glides = payload.bytes().length > 0 && payload.bytes()[0] == 1);
+		ClientPlayConnectionEvents.DISCONNECT.register((listener, mc) -> glides = false);
 		slots = content.worn().slots().stream().map(def -> {
 			Map<Item, ContentList.WornItem> items = new HashMap<>();
 			for (ContentList.WornItem i : content.worn().items()) {
@@ -136,6 +142,11 @@ public final class WornThings {
 		return here() && slots.stream().anyMatch(s -> s.items().containsKey(stack.getItem()));
 	}
 
+	/** Whether this game's player can glide with what they wear. */
+	public static boolean glides(Player player) {
+		return glides && here() && player == Minecraft.getInstance().player;
+	}
+
 	/** Under an item's own lines: where it's worn, and what it does there, in the game's words. */
 	public static void tooltip(ItemStack stack, Player player, Consumer<Component> out) {
 		if (!here()) {
@@ -146,13 +157,16 @@ public final class WornThings {
 				continue;
 			}
 			ContentList.WornItem item = s.items().get(stack.getItem());
-			boolean does = item != null && !(item.modifiers().isEmpty() && item.effects().isEmpty());
+			boolean does = item != null && (item.glides() || !(item.modifiers().isEmpty() && item.effects().isEmpty()));
 			out.accept(CommonComponents.EMPTY);
 			out.accept((does
 				? Component.translatableWithFallback("weld.worn.when", "When worn (%s):", s.name())
 				: Component.translatableWithFallback("weld.worn.can", "Can be worn (%s)", s.name())).withStyle(ChatFormatting.GRAY));
 			if (!does) {
 				continue;
+			}
+			if (item.glides()) {
+				out.accept(Component.translatableWithFallback("weld.worn.glides", "Lets you glide").withStyle(ChatFormatting.BLUE));
 			}
 			for (ContentList.WornModifier m : item.modifiers()) {
 				Holder<Attribute> attribute = BuiltInRegistries.ATTRIBUTE.get(Identifier.parse(m.attribute())).orElse(null);
