@@ -122,7 +122,7 @@ final class ContentRegistrar {
 		for (ContentList.Entry e : content.blocks()) {
 			Block source = BuiltInRegistries.BLOCK.getValue(Identifier.parse(e.copy_of()));
 			String why = BlockCopies.problem(source);
-			if (why == null && shows(e.block()) && !SHOWING.contains(source.getClass())) {
+			if (why == null && e.own() == null && shows(e.block()) && !SHOWING.contains(source.getClass())) {
 				why = "a " + source.getClass().getSimpleName() + " can't show items";
 			}
 			if (why != null) {
@@ -249,7 +249,8 @@ final class ContentRegistrar {
 					if (light != null) {
 						properties.lightLevel(state -> Settings.light(light, name -> valueName(state, name)));
 					}
-					Block block = shows(own) ? ShownItems.block(source.getClass(), properties) : BlockCopies.make(source, properties);
+					// Format 20: states and a shape of its own.
+					Block block = e.own() != null ? OwnBlock.make(e.own(), properties, shows(own)) : shows(own) ? ShownItems.block(source.getClass(), properties) : BlockCopies.make(source, properties);
 					if (shows(own)) {
 						ShownItems.add(block, own.shows());
 					}

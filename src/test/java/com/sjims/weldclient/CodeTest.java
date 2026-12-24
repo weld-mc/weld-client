@@ -21,7 +21,7 @@ class CodeTest {
 
 	@Test
 	void theFormatThisClientReads() {
-		assertEquals(19, ContentList.BUNDLE_FORMAT);
+		assertEquals(20, ContentList.BUNDLE_FORMAT);
 	}
 
 	@Test

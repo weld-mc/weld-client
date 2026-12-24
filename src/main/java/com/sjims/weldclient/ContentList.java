@@ -40,7 +40,7 @@ public record ContentList(
 	 * can send (docs/design/phase2.md, "Bundle formats").
 	 */
 	public static final int MIN_BUNDLE_FORMAT = 1;
-	public static final int BUNDLE_FORMAT = 19;
+	public static final int BUNDLE_FORMAT = 20;
 	/** A tab's name longer than this is refused: a cap against a hostile list. */
 	static final int MAX_TAB_NAME = 64;
 	/** More entries than any real server needs: a cap against a hostile list. */
@@ -433,7 +433,7 @@ public record ContentList(
 	 * @param mob        format 17: whom a "spawn_egg" makes, a mob of the list
 	 */
 	public record Entry(String kind, String id, String copy_of, String looks_like, String name, BlockSettings block,
-		Map<String, String> components, Light light, String mob) {
+		Map<String, String> components, Light light, String mob, OwnBlock.Own own) {
 		boolean isBlock() {
 			return kind.equals("block");
 		}
@@ -517,8 +517,12 @@ public record ContentList(
 					if (e.block() == null ? bundle_format >= 2 : !e.block().usable()) {
 						problems.add(e.id() + ": its block settings are missing or not numbers");
 					}
-					if (e.light() != null && copyOf != null && BuiltInRegistries.BLOCK.containsKey(copyOf)) {
-						lightProblems(e, BuiltInRegistries.BLOCK.getValue(copyOf).getStateDefinition().getProperties(), problems);
+					String wrong = e.own() == null ? null : bundle_format < 20 ? "states in a format " + bundle_format + " bundle" : e.own().problem();
+					if (wrong != null) {
+						problems.add(e.id() + ": " + wrong);
+					} else if (e.light() != null && copyOf != null && BuiltInRegistries.BLOCK.containsKey(copyOf)) {
+						lightProblems(e, e.own() != null ? e.own().states().stream().<Property<?>>map(OwnBlock.State::property).toList()
+							: BuiltInRegistries.BLOCK.getValue(copyOf).getStateDefinition().getProperties(), problems);
 					}
 					if (e.components() != null) {
 						problems.add(e.id() + ": a block with item components");
